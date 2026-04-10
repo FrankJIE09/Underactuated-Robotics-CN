@@ -1,0 +1,217 @@
+\documentclass[UTF8,a4paper]{ctexart}
+
+% 基础数学包
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+
+% 图形和颜色
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+% 页面布局
+\usepackage{geometry}
+\geometry{a4paper,left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm}
+
+% 超链接
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue}
+
+% 定理环境
+\theoremstyle{definition}
+\newtheorem{definition}{定义}[section]
+\newtheorem{example}{示例}[section]
+
+\theoremstyle{plain}
+\newtheorem{theorem}{定理}[section]
+
+\title{第15章\quad 输出反馈 (又名:像素到力矩)}
+\author{译自 Russ Tedrake《Underactuated Robotics》}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section*{引言}
+
+在本章中,我们最终开始考虑如下形式的系统:
+
+\begin{align}
+x[n+1] &= f(x[n], u[n], w[n]), \\
+y[n] &= g(x[n], u[n], v[n]),
+\end{align}
+
+其中大多数符号已经描述过,但我们现在添加了 $y[n]$ 作为系统的输出,而 $v[n]$ 代表``测量噪声'',通常是随机过程的输出。换句话说,我们最终开始解决我们必须基于传感器测量做出决策的事实——我们迄今为止的大多数讨论都隐含假设我们可以访问系统的真实状态用于反馈控制器(这已经是一个难题了)。
+
+在某些情况下,我们会看到``全状态反馈''的假设并不那么糟糕——我们确实有很好的工具可以从原始传感器数据进行状态估计。但即使是我们最好的状态估计算法也会添加一些系统动力学来过滤掉有噪声的测量;如果这些滤波器的时间常数接近我们动力学的时间常数,那么在我们对闭环系统的分析中包含估计器的动力学就变得很重要。
+
+在其他情况下,假设我们将能够获得系统完整状态的估计来设计控制器完全是过于乐观的。某些状态变量可能是完全不可观测的,其他状态变量可能需要控制器特定的``信息收集''动作。
+
+对我来说,机器人操纵问题是输出反馈更灵活方法变得至关重要的一重要应用领域。想象一下,你正在试图设计一个需要扣你衬衫上纽扣的机器人的控制器。我们当前的工具需要我们先估计衬衫的状态(我的衬衫有多少自由度?);但当然,扣一颗纽扣不应该需要我衬衫的完整状态。或者如果你想编程一个机器人来做沙拉——沙拉的状态是什么?我真的需要知道每片生菜的位置和速度才能成功吗?这些天,这些问题正在(终于)在研究社区中得到大量关注,在``学习状态表示''的旗帜下。但是什么是好的状态表示?输出反馈控制中有一些简单的教训可以为这个基本问题提供启示。
+
+
+\section{背景}
+
+
+\subsection{经典视角}
+
+在一定程度上,将``输出反馈''作为一个高级主题提出来是一个相对较新的问题。在状态空间和基于优化的控制方法 usher in ``现代控制''之前,我们有``经典控制''。经典控制主要(尽管不是完全)关注线性时不变(LTI)系统,并非常频繁地使用频域分析(例如通过傅里叶变换/拉普拉斯变换)。关于这个主题有许多优秀的书;\textsuperscript{[1, 2]}是开始用状态空间表示但也处理频域视角的现代治疗的很好例子。``极点配置''和``回路成形''是该行业的一些工具。
+
+我们需要在这里承认的是,在经典控制中,基本上所有东西都是围绕输出反馈的想法建立的。系统的基本概念是传递函数,它是一个(频域中的)输入到输出映射,可以完全表征LTI系统。极点配置和回路成形等核心概念从根本上解决我们在这里讨论的输出反馈挑战。有时我觉得,尽管我们通过现代基于优化的控制获得了所有东西,我担心我们在考虑闭环性能的丰富表征(上升时间、停留时间、超调...)方面以及在我们系统对未建模误差的实际鲁棒性方面失去了一些东西。
+
+
+\subsection{从像素到力矩}
+
+就像我们一些最古老的控制方法在根本上解决输出反馈问题一样,我们一些最新的控制方法也在这样做。深度学习已经彻底改变了计算机视觉,``深度模仿学习''和``深度强化学习''是控制系统可以直接从像素(例如消耗深度感知系统的输出)操作的许多令人印象深刻的演示的最近来源,无需显式表示或估计系统的完整状态。不幸的是,这些方法的成功或失败还没有被很好理解,它们通常需要大量的工艺调优和令人尴尬(有时令人望而却步)的计算量。
+
+机器学习的思想(理论和应用)与控制理论之间的综合是当今最令人兴奋和最有成效的研究前沿之一。我非常乐观,我们将能够发现潜在的原理并帮助将这个萌芽领域转变为一种技术。我希望在这里总结一些控制的关键教训可以提供帮助。
+
+
+\section{静态输出反馈}
+
+使用加性代价和贝尔曼方程的动态规划的一个极其重要但几乎未言明的教训是,最优策略总是可以表示为函数 $u^* = \pi^*(x)$。到目前为止,在这些讲义中,我们假设控制器可以直接访问真实状态 $x$。在本章中,我们最终正在移除该假设。现在控制器只有对潜在有噪声的观测 $y$ 的直接访问。
+
+所以要问的自然第一个问题可能是,如果我们现在将策略写成函数 $u = \pi(y)$ 会发生什么?这被称为``静态''输出反馈,与``动态''输出反馈相对,其中控制器不是静态函数,而是本身另一个输入-输出动力学系统。不幸的是,在一般情况下,最优策略不能用静态输出反馈完美表示。但我们仍然可以尝试解决一个最优控制问题,其中我们将搜索限制在静态策略;我们的目标将是找到此类中最好的控制器以最小化代价。
+
+
+\subsection{困难性结果}
+
+我们已经看到了一个非常简单的线性控制问题的例子,其中稳定反馈增益集合形成了一个不连通的集合——这表明它可能是优化的一个困难问题。对于控制中的其他一些问题,我们能够找到凸重参数化。
+
+不幸的是,\textsuperscript{[3]}表明,对于如下形式的给定系统,稳定静态输出反馈 $u = -Ky$ 是否存在
+
+\begin{equation}
+\dot{x} = Ax + Bu, \quad y = Cx,
+\end{equation}
+
+是NP-hard的。例如,$\mathcal{H}_2$和$\mathcal{H}_\infty$设计的许多最强结果仅限于能够有效重建整个状态的动态控制器。
+
+仅仅因为这个问题是NP-hard的并不意味着我们不能在实践中找到好的控制器。强化学习的一些最近结果提醒我们这一点。我们不应该期望一个对每种问题实例都有效的有效全局最优算法;但我们绝对应该继续解决这个问题。也许我们的机器人在现实世界中实际遇到的问题类比这个一般情况更容易(线性系统中坏情况的标准例子,例如具有交错极点和零点的情况,确实感觉有点人为,不太可能在实践中发生)。
+
+
+\subsection{通过策略搜索}
+
+在参数化策略类别中搜索最佳控制器通常被称为策略搜索。如果我们对静态输出反馈策略类别进行策略搜索,它的表现如何?当然,答案取决于特定的控制方程(例如,$y=x$ 是一个完全合理的输出,在这种情况下策略可以是最优的)。但我们也有非常简单的反例,证明即使稳定化静态输出反馈控制器的集合也可以形成一个不连通的集合。
+
+
+\section{基于观测器的反馈}
+
+由于我们对设计全状态反馈控制器了解很多,最自然(且占主导地位)的控制方法之一是首先设计一个观测器(又名``状态估计器''),然后使用状态反馈。众所周知,这种方法对于线性高斯系统上的二次调节目标实际上是最佳的(LQG)——这被称为``分离原理''。但它在一般情况下肯定不是最佳的!
+
+
+\subsection{Luenberger观测器}
+
+
+\subsection{带高斯噪声的线性二次调节器(LQG)}
+
+
+\subsection{部分可观测马尔可夫决策过程}
+
+
+\subsection{带迭代LQG的轨迹优化}
+
+
+
+\section{基于扰动的反馈}
+
+有一种有趣的替代尝试观测/估计系统真实状态的方法,在某些情况下可以为输出反馈目标导致凸公式。与其估计状态(或信念状态),不如尝试估计导致状态偏离标称轨迹的扰动,并设计一个作为扰动函数的反馈控制器。这是一个古老但重要的想法,最初作为Youla参数化(或者``Q参数化'')而闻名。在时域中,这通常导致控制器在时间上``展开''并依赖于扰动的潜在无限历史;常见做法是用有限脉冲响应(FIR)截断来近似这些。可以想象使用线性系统辨识的技术从这些FIR响应中提取状态空间实现\textsuperscript{[4]}。
+
+我们可以通过LQR与最小二乘推导的简单扩展来理解这个想法的本质...(这是正在进行的工作!)
+
+给定状态空间方程:
+
+\begin{equation}
+x[n+1] = Ax[n] + Bu[n] + w[n],
+\end{equation}
+
+考虑参数化形式如下的输出反馈策略
+
+\begin{equation}
+u[n] = K_0[n]x_0 + \sum_{i=1}^{n-1} K_i[n]w[n-i],
+\end{equation}
+
+那么闭环状态在控制参数 $K$ 中是凸的:
+
+\begin{equation}
+x[n] = \left(A^n + \sum_{i=0}^{n-1} A^{n-i-1}BK_0[i]\right)x_0 + \sum_{j=0}^{n-1} \sum_{i=0}^{n-1} A^{n-i-1}BK_j[i]w[i-j],
+\end{equation}
+
+因此,在 $x$ 和 $u$ 中凸的目标(如LQR)在 $K$ 中也是凸的。此外,我们可以通过观测 $x[n+1]$、$x[n]$ 以及 $u[n]$ 的知识,在需要时计算 $w[n]$。
+
+我们可以将其扩展到输出扰动反馈:
+
+\begin{align}
+x[n+1] &= Ax[n] + Bu[n] + w[n], \\
+y[n] &= Cx[n] + v[n],
+\end{align}
+
+通过参数化形式如下的输出反馈策略
+
+\begin{equation}
+u[n] = K_0[n]y[0] + \sum_{i=1}^{n-1} K_i[n]e[n-i],
+\end{equation}
+
+其中 $e[n] = \ldots$\textsuperscript{[5]}。
+
+
+\subsection{系统级综合}
+
+
+\section{优化动态策略}
+
+
+\subsection{$\mathcal{H}_2$、$\mathcal{H}_\infty$和LQG的凸重参数化}
+
+DGKF(求解两个Riccati方程)\textsuperscript{[6]}
+
+Scherer对LQG的凸重参数化\textsuperscript{[7, \S 4.2]}。
+
+
+\subsection{LQG的策略梯度}
+
+
+\subsection{平方和交替}
+
+即将推出。参见例如\textsuperscript{[8]}。
+
+
+\subsection{师生学习}
+
+
+\section{来自像素的反馈}
+
+在我看来,过去十年控制领域最重要的进展之一是引入了来自相机的高速反馈。这一进步是由深度学习带来的计算机视觉革命所促成的。特别是在机器人操纵领域,这种反馈的价值是无可争议的。不幸的是,这些传感器打破了我们讨论过的讲义中的许多综合工具——它们不仅是高维的,而且RGB图像空间是糟糕且不光滑的。在撰写本文时,传统智慧是,基于模型的控制对这个问题没有太多可提供的东西——要从相机设计控制,我们通常仅限于模仿学习或黑盒强化学习。(我个人认为我们把孩子和洗澡水一起倒掉了,并认为一个高度重要的研究领域是弥补这一差距。)
+
+
+\subsection{视觉运动策略}
+
+视觉运动策略。
+
+扩散策略\textsuperscript{[9]}。Transformer参数化\textsuperscript{[10]}。
+
+
+\section*{参考文献}
+
+\begin{enumerate}
+\item Joao P. Hespanha, ``Linear Systems Theory'', \textit{Princeton Press}, 2009.
+
+\item Karl Johan \AA str\"{o}m, Richard M Murray, ``Feedback systems: an introduction for scientists and engineers'', \textit{Princeton university press}, 2010.
+
+\item Vincent Blondel, John N Tsitsiklis, ``{NP}-hardness of some linear control design problems'', \textit{SIAM journal on control and optimization}, vol. 35, no. 6, pp. 2118--2127, 1997.
+
+\item James Anderson, Nikolai Matni, ``Structured state space realizations for SLS distributed controllers'', \textit{2017 55th Annual Allerton Conference on Communication, Control, and Computing (Allerton)}, pp. 982-987, 2017.
+
+\item Sadra Sadraddini, Russ Tedrake, ``Robust Output Feedback Control with Guaranteed Constraint Satisfaction'', \textit{In the Proceedings of 23rd ACM International Conference on Hybrid Systems: Computation and Control}, pp. 12, 2020.
+
+\item John Doyle, Keith Glover, Pramod Khargonekar, Bruce Francis, ``State-space solutions to standard $\mathcal{H}_2$ and $\mathcal{H}_\infty$ control problems'', \textit{1988 American Control Conference}, pp. 1691--1696, 1988.
+
+\item Carsten Scherer, Siep Weiland, ``Linear {Matrix} {Inequalities} in {Control}'', \textit{Online Draft}, pp. 293, 2015.
+
+\item Glen Chou, Russ Tedrake, ``Synthesizing Stable Reduced-Order Visuomotor Policies for Nonlinear Systems via Sums-of-Squares Optimization'', \textit{Under review}, 2023.
+
+\item Cheng Chi, Siyuan Feng, Yilun Du, Zhenjia Xu, Eric Cousineau, Benjamin Burchfiel, Shuran Song, ``Diffusion Policy: Visuomotor Policy Learning via Action Diffusion'', \textit{Proceedings of Robotics: Science and Systems}, 2023.
+
+\item Tony Z Zhao, Vikash Kumar, Sergey Levine, Chelsea Finn, ``Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware'', \textit{arXiv preprint arXiv:2304.13705}, 2023.
+\end{enumerate}
+
+\end{document}

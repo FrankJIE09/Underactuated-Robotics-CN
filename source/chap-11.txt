@@ -1,0 +1,500 @@
+CHAPTER 11
+Policy Search
+In our case study on perching aircraft, we solved a challenging control problem, but
+our approach to control design was based on only linear optimal control (around an
+optimized trajectory). We've also discussed some approaches to nonlinear optimal
+control that could scale beyond small, discretized state spaces. These were based
+on estimating the cost-to-go function, including value iteration using function
+approximation and approximate dynamic programming as a linear program or as a
+sums-of-squares program.
+
+There are a lot of things to like about methods that estimate the cost-to-go function
+(aka value function). The cost-to-go function reduces the long-term planning
+problem into a one-step planning problem; it encodes all relevant information about
+the future (and nothing more). The HJB gives us optimality conditions for the cost-
+to-go that give us a strong algorithmic handle to work with.
+
+In this chapter, we will explore another very natural idea: let us parameterize
+a controller with some decision variables, and then search over those decision
+variables directly in order to achieve a task and/or optimize a performance objective.
+One specific motivation for this approach is the (admittedly somewhat anecdotal)
+observation that often times simple policies can perform very well on complicated
+robots and with potentially complicated cost-to-go functions.
+
+We'll refer to this broad class of methods as "policy search" or, when optimization
+methods are used, we'll sometimes use "policy optimization". This idea has not
+received quite as much attention from the controls community, probably because we
+know many relatively simple cases where it does not work well. But it has become
+very popular again lately due to the empirical success of "policy gradient" algorithms
+in reinforcement learning (RL). This chapter includes a discussion of the "model-
+based" version of these RL policy-gradient algorithms; we'll describe their "model-
+free" versions in a future chapter.
+
+
+11.1 PROBLEM FORMULATION
+Consider a static full-state feedback policy,
+
+                                       u = π α (x),
+where π is potentially a nonlinear function, and α is the vector of parameters that
+describe the controller. The control might take time as an input, or might even have
+it's own internal state, but let's start with this simple form.
+
+Using our prescription for optimal control using additive costs, we can evaluate the
+performance of this controller from any initial condition using, e.g.:
+                                                    ∞
+                                 J α (x) = ∫            ℓ(x(t), u(t))dt,
+                                                0
+                            subject to ẋ = f(x, u),              u = π α (x),     x(0) = x.
+
+In order to provide a scalar cost for each set of policy parameters, α, we need one
+more piece: a relative importance for the different initial conditions.
+
+As we will further elaborate when we discuss stochastic optimal control, a very
+natural choice -- one that preserves the recursive structure of the HJB -- is to
+optimize the expected value of the cost, given some distribution over initial
+conditions:
+
+                                                    min E x∼X0 [J α (x)],
+                                                        α
+
+where X 0 is a probability distribution over initial conditions, x(0).
+
+
+11.2 LINEAR QUADRATIC REGULATOR
+To start thinking about the problem of searching directly in the policy parameters,
+it's very helpful to start with a problem we know and can understand well. In LQR
+problems for linear, time-invariant systems, we know that the optimal policy is a
+linear function: u = −Kx. So far, we have always obtained K indirectly -- by solving
+a Riccati equation to find the cost-to-go and then backing out the optimizing policy.
+Here, let us study the case where we parameterize the elements of K as decision
+variables, and attempt to optimize the expected cost-to-go directly.
+
+
+11.2.1 Policy Evaluation
+
+First, let's evaluate our objective for a given K. This step is known as "policy
+evaluation". If we use a Gaussian with mean zero and covariance Ω as our
+distribution over initial conditions, then for LQR we have
+                                                ∞
+                                     E [∫           [x T Qx + u T Ru]dt],
+                                            0
+                      subject to ẋ = Ax + Bu,                  u = −Kx,         x(0) ∼ N (0, Ω).
+
+This problem is also known as the H 2 optimal control problem[1], since the expected-
+cost-to-go here is the H 2 -norm of the linear system from disturbance input (here only
+an impulse that generates our initial conditions) to performance output (which here
+                             1
+
+would be e.g. z = [Q x]).
+                             2
+
+                    1
+                   R2u
+
+To evaluate a policy K, let us first re-arrange the cost function slightly, using the
+properties of the matrix trace:
+
+            x T Qx + x T K T RKx = x T (Q + K T RK)x T = tr ((Q + K T RK)xx T ),
+
+and the linearity of the integral and expected value:
+                      ∞                                                                       ∞
+           E [∫           tr((Q + K T RK)xx T )dt] = tr ((Q + K T RK)E [∫                         xx T dt]),
+                  0                                                                       0
+
+For any given initial condition, the solution of the closed-loop dynamics is given by
+the matrix exponential:
+
+                                      x(t) = e (A−BK)t x(0).
+
+For the distribution of initial conditions, we have
+
+                                                                      T               T
+          E [x(t)x(t) T ] = e (A−BK)t E [x(0)x(0) T ]e (A−BK) t = e (A−BK)t Ωe (A−BK) t ,
+
+which is just a (symmetric) matrix function of t. The integral of this function, call it
+X, represents the expected 'energy' of the closed-loop response:
+                                                      ∞
+                                      X = E [∫            xx T dt].
+                                                  0
+
+Assuming K is stabilizing, X can be computed as the (unique) solution to the
+Lyapunov equation:
+
+                            (A − BK)X + X(A − BK) T + Ω = 0.
+
+(You can see a closely related derivation here). Finally, the total policy evaluation is
+given by
+
+                           E x∼N (0,Ω) [J K (x)] = tr ((Q + K T RK)X).                      (1)
+
+
+11.2.2 A nonconvex objective in K
+
+Unfortunately, the Lyapunov equation represents a nonlinear constraint (on the pair
+K, X). Indeed, it is well known that even the set of controllers that stabilizing a
+linear systems can be nonconvex in the parameters K when there are 3 or more state
+variables[2].
+
+
+ Example 11.1 (The set of stabilizing K can be non-
+ convex)
+ The following example was given in [2]. Consider a discrete-time linear system
+ with A = I 3×3 , B = I 3×3 . The controllers given by
+
+                         ⎡1        0 −10⎤           ⎡1                    −10 0⎤
+                    K 1 = −1       1  0   and K 2 =   0                    1  0 ,
+                         ⎣              ⎦           ⎣                           ⎦
+                           0       0  1              −1                    0  1
+
+ are both stabilizing controllers for this system (all eigenvalues of A − BK are
+ inside the unit circle of the complex plane). However the controller
+ K^ = (K 1 + K 2 )/2 has two eigenvalues outside the unit circle.
+
+
+
+Since the set of controllers that achieve finite total cost is non-convex, clearly the
+cost function we consider here is also non-convex.
+
+As an aside, for this problem we do actually know a change of variables that make
+the problem convex. Let's introduce a new variable Y = KX. Since X is PSD, we can
+back out K = YX −1 . Now we can rewrite the optimization:
+                                        1     1              1             1
+                            min tr Q 2 XQ 2 + tr R 2 YX −1 Y T R 2
+                             X,Y
+
+                      subject to   AX − BY + XA T − Y T B T + Ω = 0,
+                                   X ≻ 0.
+
+The second term in the objective appears to be nonconvex, but is actually convex. In
+order to write it as a SDP, we can replace it exactly with one more slack variable, Z,
+and a Schur complement[3]:
+                                            1         1
+                            min      tr Q 2 XQ 2 + tr Z
+                           X,Y,Z
+
+                     subject to      AX − BY + XA T − Y T B T + Ω = 0,
+                                                            1
+
+                                     [     Z          R 2 Y] ⪰ 0.
+                                                1
+                                         YT R 2           X
+
+Nevertheless, our original question is asking about searching directly in the original
+parameterization, K. If the objective in nonconvex in those parameters, then how
+should we perform the search?
+
+
+11.2.3 No local minima
+
+Although convexity is sufficient to guarantee that an optimization landscape does
+not have any local minima, it is not actually necessary. [2] showed that for this LQR
+objective, all local optima are in fact global optima. This analysis was extended in [4]
+to give a simpler analysis and include convergence rates.
+
+How does one show that an optimization landscape has no local minima (even
+though it may be non-convex)? One of the most popular tools is to demonstrate
+gradient dominance with the famous Polyak-Lojasiewicz (PL) inequality [5]. For an
+optimization problem
+
+                                                    min f(x)
+                                                    x∈R d
+
+we first assume the function f is L-smooth (Lipschitz gradients):
+
+                         ∀x, x ′ ,   ∥∇f(x ′ ) − ∇f(x)∥ 2 ≤ L∥x ′ − x∥ 2 .
+
+Then we say that the function satisfies the PL-inequality if the following holds for
+some μ > 0:
+
+                                         1
+                               ∀x,         ∥∇f(x)∥ 2F ≥ μ(f(x) − f ∗ ),
+                                         2
+where f ∗ is a value obtained at the optima. In words, the gradient of the objective
+must grow faster than the gradient of a quadratic function. Note, however, that the
+distance here is measured in f(x), not x; we do not require (nor imply) that the
+optimal solution is unique. It clearly implies that for any minima, x ′ with ∇f(x ′ ) = 0,
+since the left-hand side is zero, we must have the right-hand side also be zero, so x ′
+is also a global optima: f(x ′ ) = f ∗ .
+
+
+ Example 11.2 (A nonconvex function with no local
+ minima)
+ Consider the function
+
+                                         f(x) = x 2 + 3 sin 2 (x).
+We can establish that this function is not convex by observing that for a = π4 , b = 3π
+                                                                                      4
+, we have
+
+                  a+b    π2              f(a) + f(b)   5π 2  3
+             f(       )=    + 3 ≈ 5.47 >             =      + ≈ 4.58.
+                   2     4                    2         16   2
+
+We can establish the PL conditions using the gradient
+
+                               ∇f(x) = 2x + 6 sin(x) cos(x).
+
+We can establish that this function is L-smooth with L = 8 by
+
+                  ∥∇f(b) − ∇f(a)∥ 2 = |2b − 2a + 6 sin(b − a)| ≤ 8|b − a|,
+
+because sin(x) ≤ x. Finally, we have gradient-dominance from the PL-inequality:
+
+                       1
+                         (2x + 6 sin(x) cos(x)) 2 ≥ μ(x 2 + 3 sin 2 (x)),
+                       2
+with μ = 0.175. (I confirmed this with a small dReal program).
+
+
+
+
+[5] gives a convergence rate for convergence to an optima for gradient descent given
+the PL conditions. [4] showed that the gradients of the LQR cost we examine here
+with respect to K satisfy the PL conditions on any sublevel set of the cost-to-go
+function.
+11.2.4 True gradient descent
+
+The results described above suggest that one can use gradient descent to obtain the
+optimal controller, K ∗ for LQR. For the variations we've seen so far (where we know
+the model), I would absolutely recommend that solving the Riccati equations is a
+much better algorithm; it is faster and more robust, with no parameters like step-
+size to tune. But gradient descent becomes more interesting / viable when we think
+of it as a model for a less perfect algorithm, e.g. where the plant model is not given
+and the gradients are estimated from noisy samples.
+
+It is a rare luxury, due here to our ability to integrate the linear plants/controllers,
+quadratic costs, and Gaussian initial conditions, that we could compute the value
+function exactly in (1). We can also compute the true gradient -- this is a pinnacle
+of exactness we should strive for in our methods but will rarely achieve again. The
+gradient is given by
+
+                             ∂E[J K (x)]
+                                         = 2(RK − B T P)X,
+                                ∂K
+where P satisfies another Lyapunov equation:
+
+                     (A − BK) T P + P(A − BK) + Q + K T RK = 0.
+
+Note that the term policy gradient used in reinforcement learning typically refers to
+the slightly different class of algorithms I hinted at above. In those algorithms, we
+use the true gradients of the policy (only), but estimate the remainder of the terms
+in the gradient through sampling. These methods typically require many samples to
+estimate the gradients we compute here, and should only be weaker (less efficient)
+than the algorithms in this chapter. The papers investigating the convergence of
+gradient descent for LQR have also started exploring these cases. We will study
+these so-called model-free" policy search algorithms soon.
+
+
+11.3 MORE              CONVERGENCE              RESULTS        AND      COUNTER-
+EXAMPLES
+
+LQR / H 2 control is one of the good cases, where we know that for the objective
+parameterized directly in K, all local optima are global optima. [6] extended this
+result for mixed H 2 /H ∞ control. [7] gives a recent treatment of the tabular (finite)
+MDP case.
+
+For LQR, we also know alternative parameterizations of the controller which make
+the objective actually convex, including the LMI formulation and the Youla
+parameterization. Their utility in a policy search setting was studied initially in [8].
+
+Unfortunately, we do not expect these nice properties to hold in general. There are
+a number of nearby problems which are known to be nonconvex in the original
+parameters. The case of static output feedback is an important one. If we extend
+our plant model to include (potentially limited) observations: ẋ = Ax + Bu, y = Cx,
+ then searching directly over controllers, u = −Ky, is known to be NP-hard[9]. This
+time, the set of stabilizing K matrices may be not only nonconvex, but actually
+disconnected. We can see that with a simple example (given to me once during a
+conversation with Alex Megretski).
+
+
+ Example 11.3 (Parameterizations of Static Output
+ Feedback)
+ Consider the single-input, single-output LTI system
+
+                                ẋ = Ax + Bu,   y = Cx,
+ with
+
+                       ⎡0       0 2⎤           ⎡1⎤
+                     A= 1       0 0 ,        B= 0 ,       C = [1 1         3].
+                       ⎣            ⎦          ⎣ ⎦
+                         0      1 0             0
+
+ Here the linear static-output-feedback policy can be written as u = −ky, with a
+ single scalar parameter k.
+
+ Here is a plot of the maximum eigenvalue (real-part) of the closed-loop system, as
+ a function of k. The system is only stable when this maximum value is less than
+ zero. You'll find the set of stabilizing k's is a disconnected set.
+
+
+
+
+                          ⎢⎥
+There are many other known counter-examples. [10] gives a particularly simple
+one with a two state MDP. One of the big open questions is whether deep network
+parameterizations are an example of a good case.
+
+
+11.4 TRAJECTORY-BASED POLICY SEARCH
+Although we cannot expect gradient descent to converge to a global minima in
+general, it is still very reasonable to try using gradient descent to find policies for
+more complicated nonlinear control problems. In the general form, this means that
+the first step of optimizing
+
+
+
+is estimating
+
+
+
+
+using a large number, N , of samples:
+                                     min E x∼X0 [J α (x)],
+                                       α
+
+
+
+
+                                       ∂
+                                      ∂α
+                                         E x∼X0 [J α (x)].
+
+In the LQR problem, we were able to compute these terms exactly; with the biggest
+simplification coming from the fact that the response of a linear system to Gaussian
+initial conditions stays Gaussian. This is not true for more general nonlinear systems.
+So what are we to do?
+
+The most common/general technique (despite it not being very efficient), is to
+approximate the expected cost-to-go using a sampling (Monte-Carlo) approximation
+
+
+
+                        E x∼X0 [J α (x)] ≈
+
+
+The gradients follow easily:
+                                             1 N−1
+                                               ∑ J α (x i ),
+                                             N i=0
+                                                               xi ∼ X0 .
+                          ∂                    1 N−1 ∂J α (x i )
+                            E x∼X0 [J α (x)] ≈   ∑               ,    xi ∼ X0 .
+                         ∂α                    N i=0   ∂α
+
+Our confidence in the accuracy of this estimate will improve as we increase N ; see
+e.g. Section 4.2 of [11] for details on the confidence intervals. The most optimistic
+among us will say that it's quite fine to have only a noisy estimate of the gradient
+-- this leads to stochastic gradient descent which can have some very desirable
+properties. But it does make the algorithm harder to analyze and debug.
+
+Using the Monte-Carlo estimator, the total gradient update is just a sum over
+gradients with respect to particular initial conditions, ∂α         . But for finite-horizon
+                                                        ∂J α (x i )
+
+objectives, these are precisely the gradients that we have already studied in the
+context of trajectory optimization. They can be computed efficiently using an adjoint
+method. The difference is that here we think of α as the parameters of a feedback
+controller, whereas before we thought of them as the parameters of a trajectory, but
+this makes no difference to the chain rule.
+
+
+ Example 11.4 (LQR with true gradients vs approximate
+ gradients)
+
+ Example 11.5 (Pendulum Swing-Up And Balance)
+                                    trajectory gradient descent
+
+                                                        running_cost
+                                                                              integrator
+                 plant                 pi                state
+                                                                     cost         u0   y0
+              tau state        state command           command
+
+
+
+
+11.4.1 Infinite-horizon objectives
+
+11.4.2 Search strategies for global optimization
+
+To combat local minima... Evolutionary strategies, ...
+
+
+11.5 POLICY ITERATION
+In the chapter on Lyapunov analysis we also explored a handful techniques for
+control design. One of these even directly parameterized the controller (as a
+polynomial feedback), and used alternations to switch between policy evaluation and
+policy optimization. Another generated lower-bounds to the optimal cost-to-go.
+
+Coming soon...
+
+
+REFERENCES
+     1. Ben M. Chen, "H2 {Optimal} {Control}", Encyclopedia of {Systems} and
+        {Control} , pp. 515--520, 2015.
+
+     2. Maryam Fazel and Rong Ge and Sham M. Kakade and Mehran Mesbahi,
+        "Global Convergence of Policy Gradient Methods for the Linear Quadratic
+        Regulator", International Conference on Machine Learning , 2018.
+    3. Erik A Johnson and Baris Erkus, "Dissipativity and performance analysis
+       of smart dampers via LMI synthesis", Structural Control and Health
+       Monitoring: The Official Journal of the International Association for
+       Structural Control and Monitoring and of the European Association for the
+       Control of Structures, vol. 14, no. 3, pp. 471--496, 2007.
+
+    4. Hesameddin Mohammadi and Armin Zare and Mahdi Soltanolkotabi and
+       Mihailo R Jovanovi{\'c}, "Global exponential convergence of gradient
+       methods over the nonconvex landscape of the linear quadratic regulator",
+       2019 IEEE 58th Conference on Decision and Control (CDC) , pp.
+       7474--7479, 2019.
+
+    5. Hamed Karimi and Julie Nutini and Mark Schmidt, "Linear convergence
+       of gradient and proximal-gradient methods under the polyak-{\l}ojasiewicz
+       condition", Joint European Conference on Machine Learning and
+       Knowledge Discovery in Databases , pp. 795--811, 2016.
+
+    6. Kaiqing Zhang and Bin Hu and Tamer Basar, "Policy Optimization for ℋ₂
+       Linear Control with ℋ∞ Robustness Guarantee: Implicit Regularization and
+       Global Convergence", Proceedings of the 2nd Conference on Learning for
+       Dynamics and Control , vol. 120, pp. 179--190, 10--11 Jun, 2020.
+
+    7. Alekh Agarwal and Sham M. Kakade and Jason D. Lee and Gaurav Mahajan,
+       "On the Theory of Policy Gradient Methods: Optimality, Approximation, and
+       Distribution Shift", , 2020.
+
+    8. John Roberts and Ian Manchester and Russ Tedrake, "Feedback Controller
+       Parameterizations for Reinforcement Learning", Proceedings of the 2011
+       IEEE Symposium on Adaptive Dynamic Programming and Reinforcement
+       Learning (ADPRL) , 2011. [ link ]
+
+    9. Vincent Blondel and John N Tsitsiklis, "{NP}-hardness of some linear
+       control design problems", SIAM journal on control and optimization, vol. 35,
+       no. 6, pp. 2118--2127, 1997.
+
+   10. Jalaj Bhandari and Daniel Russo, "Global {Optimality} {Guarantees} {For}
+       {Policy} {Gradient} {Methods}", arXiv:1906.01786 [cs, stat], oct, 2020.
+
+   11. Reuven Y Rubinstein and Dirk P Kroese, "Simulation and the Monte Carlo
+       method", John Wiley \& Sons , vol. 10, 2016.
+
+
+Previous Chapter                Table of contents                    Next Chapter
+Accessibility                                               © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for         Walking,     Running,         Swimming,     Flying,     and
+Manipulation
+
+Russ Tedrake
+
+                                                   © Russ Tedrake, 2024
+                                                Last modified 2024-3-24.
+             How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                 Table of contents                    Next Chapter
+
+
+

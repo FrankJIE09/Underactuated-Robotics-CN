@@ -1,0 +1,1199 @@
+CHAPTER 3
+Acrobots, Cart-Poles,                                                     and
+Quadrotors
+A great deal of work in the control of underactuated systems has been done in
+the context of low-dimensional model systems. These model systems capture the
+essence of the problem without introducing all of the complexity that is often
+involved in more real-world examples. In this chapter we will focus on two of the
+most well-known and well-studied model systems--the Acrobot and the Cart-Pole.
+After we have developed some tools, we will see that they can be applied directly
+to other model systems; we will give a number of examples using Quadrotors. All
+of these systems are trivially underactuated, having less actuators than degrees of
+freedom.
+
+
+3.1 THE ACROBOT
+The Acrobot is a planar two-link robotic arm in the vertical plane (working against
+gravity), with an actuator at the elbow, but no actuator at the shoulder. It was first
+described in detail in [1]. The companion system, with an actuator at the shoulder
+but not at the elbow, is known as the Pendubot[2]. The Acrobot is so named because
+of its resemblance to a gymnast (or acrobat) on a parallel bar, who controls his/
+her motion predominantly by effort at the waist (and not effort at the wrist). The
+most common control task studied for the Acrobot is the swing-up task, in which
+the system must use the elbow (or waist) torque to move the system into a vertical
+configuration then balance.
+     Figure 3.1 - The Acrobot. Click here to see a physical Acrobot swing up and
+                                       balance.
+
+The Acrobot is representative of the primary challenge in underactuated robots. In
+order to swing up and balance the entire system, the controller must reason about
+and exploit the state-dependent coupling between the actuated degree of freedom
+and the unactuated degree of freedom. It is also an important system because, as we
+will see, it closely resembles one of the simplest models of a walking robot.
+
+
+3.1.1 Equations of motion
+
+Figure 3.1 illustrates the model parameters used in our analysis. θ 1 is the shoulder
+joint angle, θ 2 is the elbow (relative) joint angle, and we will use q = [θ 1 , θ 2 ] T ,
+x = [q, q̇] T . The zero configuration is with both links pointed directly down. The
+moments of inertia, I 1 , I 2 are taken about the pivots. The task is to stabilize the
+unstable fixed point x = [π, 0, 0, 0] T .
+
+We will derive the equations of motion for the Acrobot using the method of Lagrange.
+The locations of the center of mass of each link, p c1 , p c2 , are given by the kinematics:
+
+                                   p c1 = [ l c1 s 1 ],        p c2 = [ l 1 s 1 + l c2 s 1+2 ],                               (1)
+                                           −l c1 c 1                   −l 1 c 1 − l c2 c 1+2
+
+where s 1 is shorthand for sin(θ 1 ), c 1+2 is shorthand for cos(θ 1 + θ 2 ), etc. The energy is
+given by:
+                                                                                1
+                                               T = T1 + T2 ,           T1 =       I 1 q̇ 12                                   (2)
+                                                                                2
+                     1                                            1
+                T 2 = (m 2 l 21 + I 2 + 2m 2 l 1 l c2 c 2 )q̇ 12 + I 2 q̇ 22 + (I 2 + m 2 l 1 l c2 c 2 )q̇ 1 q̇ 2             (3)
+                     2                                            2
+                                U = −m 1 gl c1 c 1 − m 2 g(l 1 c 1 + l c2 c 1+2 )                                             (4)
+
+Entering these quantities into the Lagrangian yields the equations of motion:
+
+              (I 1 + I 2 + m 2 l 21 + 2m 2 l 1 l c2 c 2 )q̈ 1 + (I 2 + m 2 l 1 l c2 c 2 )q̈ 2 − 2m 2 l 1 l c2 s 2 q̇ 1 q̇ 2   (5)
+                           −m 2 l 1 l c2 s 2 q̇ 22 + m 1 gl c1 s 1 + m 2 g(l 1 s 1 + l c2 s 1+2 ) = 0                         (6)
+                      (I 2 + m 2 l 1 l c2 c 2 )q̈ 1 + I 2 q̈ 2 + m 2 l 1 l c2 s 2 q̇ 12 + m 2 gl c2 s 1+2 = τ                 (7)
+
+In standard, manipulator equation form:
+
+                                         M(q)q̈ + C(q, q̇)q̇ = τ g (q) + Bu,
+
+using q = [θ 1 , θ 2 ] T , u = τ we have:
+                                                 2
+                  M(q) = [I 1 + I 2 + m 2 l 1 + 2m 2 l 1 l c2 c 2       I 2 + m 2 l 1 l c2 c 2 ],   (8)
+                                   I 2 + m 2 l 1 l c2 c 2                      I2
+                          C(q, q̇) = [−2m 2 l 1 l c2 s 2 q̇ 2   −m 2 l 1 l c2 s 2 q̇ 2 ],           (9)
+                                       m 2 l 1 l c2 s 2 q̇ 1           0
+                  τ g (q) = [−m 1 gl c1 s 1 − m 2 g(l 1 s 1 + l c2 s 1+2 )],       B = [0].         (10)
+                                           −m 2 gl c2 s 1+2                             1
+
+
+ Example 3.1 (Dynamics of the Acrobot)
+ You can experiment with the Acrobot dynamics in DRAKE using, e.g.
+
+
+
+
+3.2 THE CART-POLE SYSTEM
+The other model system that we will investigate here is the cart-pole system, in
+which the task is to balance a simple pendulum around its unstable equilibrium,
+using only horizontal forces on the cart. Balancing the cart-pole system is used
+in many introductory courses in control, including 6.003 at MIT, because it can
+be accomplished with simple linear control (e.g. pole placement) techniques. In
+this chapter we will consider the full swing-up and balance control problem, which
+requires a full nonlinear control treatment.
+
+
+
+
+          Figure 3.2 - The Cart-Pole system. Click here to see a real robot.
+
+The figure shows our parameterization of the system. x is the horizontal position of
+the cart, θ is the counter-clockwise angle of the pendulum (zero is hanging straight
+down). We will use q = [x, θ] T , and x = [q, q̇] T . The task is to stabilize the unstable
+fixed point at x = [0, π, 0, 0] T .
+
+
+3.2.1 Equations of motion
+
+The kinematics of the system are given by
+
+                                  x 1 = [x],         x 2 = [x + l sin θ].                           (11)
+                                         0                   −l cos θ
+
+The energy is given by
+                             1                        ˙ cos θ + 1 m p l 2 θ˙2
+                         T = (m c + m p )ẋ 2 + m p ẋθl                                            (12)
+                             2                                  2
+                         U = − m p gl cos θ.                                                        (13)
+
+The Lagrangian yields the equations of motion:
+                               (m c + m p )ẍ + m p lθ¨ cos θ − m p lθ˙2 sin θ = f x                   (14)
+                                   m p lẍ cos θ + m p l 2 θ¨ + m p gl sin θ = 0                       (15)
+
+In standard, manipulator equation form:
+
+                                    M(q)q̈ + C(q, q̇)q̇ = τ g (q) + Bu,
+
+using q = [x, θ] T , u = f x , we have:
+
+                               mc + mp        m p l cos θ                            ˙
+                M(q) = [                                    ],   C(q, q̇) = [0 −m p lθ sin θ],
+                               m p l cos θ      mp l2                        0      0
+                                    τ g (q) = [     0       ],        B = [1]
+                                               −m p gl sin θ               0
+
+In this case, it is particularly easy to solve directly for the accelerations:
+                           1
+             ẍ =                       [f x + m p sin θ(lθ˙2 + g cos θ)]                              (16)
+                    m c + m p sin 2 θ
+                            1
+             θ¨ =                          [−f x cos θ − m p lθ˙2 cos θ sin θ − (m c + m p )g sin θ]   (17)
+                    l(m c + m p sin 2 θ)
+
+In some of the analysis that follows, we will study the form of the equations of
+motion, ignoring the details, by arbitrarily setting all constants to 1:
+
+                                           2ẍ + θ¨ cos θ − θ˙2 sin θ = f x                            (18)
+                                             ẍ cos θ + θ¨ + sin θ = 0.                                (19)
+
+
+ Example 3.2 (Dynamics of the Cart-Pole System)
+ You can experiment with the Cart-Pole dynamics in DRAKE using, e.g.
+
+
+
+
+3.3 QUADROTORS
+Quadrotors have become immensely popular over the last few years -- advances
+in outrunner motors from the hobby community made them powerful, light-weight,
+and inexpensive! They are strong enough to carry an interesting payload (e.g. of
+sensors for mapping / photographing the environment), but dynamic enough to
+move relatively quickly. The most interesting dynamics start showing up at higher
+speeds, when the propellers start achieving lift from the airflow across them due
+to horizontal motion, or when they are close enough to the ground to experience
+significant ground-effect, but we won't try to capture those effects (yet) here.
+
+When the quadrotor revolution started to happen, I predicted that it would be
+followed quickly by a realization that fixed-wing vehicles are better for most
+applications. Propellers are almost optimally efficient for producing thrust -- making
+quadrotors very efficient for hovering -- but to be efficient in forward flight you
+probably want to have an airfoil. Wings are a really good idea! But I was wrong --
+quadrotors have completely dominated fixed-wings for commercial UAVs. Perhaps
+it's only because they are easier to control? I suspect that as the field matures and
+achieving core functionality is not the primary obstacle, then people will eventually
+start worrying again about efficiency (a bit like we think about efficiency for
+automobiles).
+
+
+3.3.1 The Planar Quadrotor
+
+We can get started with an extremely simple model of a quadrotor that is restricted
+to live in the plane. In that case, it actually only needs two propellers, but calling it a
+"birotor" doesn't have the same ring to it. The equations of motion are almost trivial,
+since it is only a single rigid body, and certainly fit into our standard manipulator
+equations:
+
+                                mẍ = −(u 1 + u 2 ) sin θ,                         (20)
+                               mÿ = (u 1 + u 2 ) cos θ − mg,                      (21)
+                                    I θ¨ = r(u 1 − u 2 )                           (22)
+
+
+
+
+  Figure 3.3 - The Planar Quadrotor System (which we also refer to in the code as
+ "Quadrotor2D", to keep it next to "Quadrotor" in the directory listing). The model
+ parameters are mass, m, moment of inertia, I , and the distance from the center to
+                            the base of the propeller, r.
+
+
+3.3.2 The Full 3D Quadrotor
+
+The dynamics of the 3D Quadrotor follow similarly. The only complexity comes
+from handling the 3D rotations. The code implementing the dynamics of the
+QuadrotorPlant example in Drake is almost as readable as a LaTeX derivation. The
+most interesting feature of this model that we include the moment produced by
+the rotating propellers. Interestingly, without these moments, the system linearized
+about the hovering configuration is actually not controllable.
+
+The QuadrotorPlant example implements the simple model. But often you may
+want to add extra features to the quadrotor model. For instance, you might wish
+to add collision dynamics to land on the ground or to bounce off obstacles, or
+you might want to add a pendulum to the quadrotor to balance, or a suspended
+payload hanging off the bottom. In these cases, rather than implement the equations
+by hand, it is much more convenient to use Drake's main physics engine (in
+MultibodyPlant). We just need to manually wire the Propeller forces into the
+Diagram (because Propeller is not a concept supported in URDF nor SDF just yet).
+I've implemented both versions side-by-side in the notebook.
+
+Note that by default, the orientation of each floating body in MultibodyPlant
+is represented by a unit quaternion. If you were to try to linearize the model
+using the quaternion representation of state, without accounting for unit norm
+constraint, the linearization of this model is also uncontrollable. To avoid this for
+now, I have manually added a "roll-pitch-yaw" floating base to the model. This keeps
+linearization simple but does introduce a singularity at "gimble lock". I've tried to
+mostly avoid dealing with 3D rotations throughout these notes, but my notes on
+manipulation cover 3D rotations in a bit more detail.
+
+
+3.4 BALANCING
+For both the Acrobot and the Cart-Pole systems, we will begin by designing a linear
+controller which can balance the system when it begins in the vicinity of the unstable
+fixed point. To accomplish this, we will linearize the nonlinear equations about
+the fixed point, examine the controllability of this linear system, then using linear
+quadratic regulator (LQR) theory to design our feedback controller.
+
+
+3.4.1 Linearizing the manipulator equations
+
+Although the equations of motion of both of these model systems are relatively
+tractable, the forward dynamics still involve quite a few nonlinear terms that must
+be considered in any linearization. Let's consider the general problem of linearizing
+a system described by the manipulator equations.
+
+We can perform linearization around a fixed point, (x ∗ , u ∗ ), using a Taylor expansion:
+
+                                               ∂f                           ∂f
+         ẋ = f (x, u) ≈ f (x ∗ , u ∗ ) + [       ]          (x − x ∗ ) + [    ]          (u − u ∗ )    (23)
+                                               ∂x x=x∗ ,u=u∗                ∂u x=x∗ ,u=u∗
+
+Let us consider the specific problem of linearizing the manipulator equations around
+a (stable or unstable) fixed point. In this case, f (x ∗ , u ∗ ) is zero, and we are left with
+the standard linear state-space form:
+
+                                                          q̇
+                               ẋ =[                                        ],                          (24)
+                                    M −1 (q) [τ g (q) + B(q)u − C(q, q̇)q̇]
+                                  ≈A lin (x − x ∗ ) + B lin (u − u ∗ ),                                 (25)
+
+where A lin , and B lin are constant matrices. Let us define x̄ = x − x ∗ , ū = u − u ∗ , and
+write
+
+                                               ˙ = A lin x̄ + B lin ū.
+                                               x̄
+
+Evaluation of the Taylor expansion around a fixed point yields the following, very
+simple equations, given in block form by:
+
+                                                      0                   I
+                          A lin =[           ∂τ             ∂B
+                                                                           ]                            (26)
+                                        M −1 ∂qg + ∑ j M −1 ∂qj u j       0 x=x∗ ,u=u∗
+
+                             B lin =[     0]                                                            (27)
+                                          −1
+                                        M B x=x∗ ,u=u∗
+
+where B j is the jth column of B. Note that the term involving                            ∂M −1
+                                                                                           ∂q i   disappears
+because τ g + Bu − Cq̇ must be zero at the fixed point. All of the Cq̇ derivatives drop
+out, too, because q̇ ∗ = 0, and any terms with C drop out as well, since centripetal
+and centrifugal forces are zero when velocity is zero. In many cases, including both
+the Acrobot and Cart-Pole systems (but not the Quadrotors), the matrix B(q) is a
+constant, so the ∂B
+                 ∂q terms also drop out.
+
+
+
+ Example 3.3 (Linearization of the Acrobot)
+ Linearizing around the (unstable) upright point, we have:
+
+                             ∂τ g
+                         [        ]  = [g(m 1 l c1 + m 2 l 1 + m 2 l c2 ) m 2 gl c2 ]                  (28)
+                             ∂q x=x∗               m 2 gl c2              m 2 gl c2
+
+ The linear dynamics follow directly from these equations and the manipulator form
+ of the Acrobot equations.
+
+
+
+ Example 3.4 (Linearization of the Cart-Pole System)
+ Linearizing around the unstable fixed point in this system, we have:
+                                      ∂τ g
+                                  [        ]  = [0           0 ]                        (29)
+                                      ∂q x=x∗    0          m p gl
+
+ Again, the linear dynamics follow simply.
+
+
+Studying the properties of the linearized system can tell us some things about the
+(local) properties of the nonlinear system. For instance, having a strictly stable
+linearization implies local exponential stability of the nonlinear system [3] (Theorem
+4.15). It's worth noting that having an unstable linearization also implies that the
+system is locally unstable, but if the linearization is marginally stable then one
+cannot conclude whether the nonlinear system is asymptotically stable, stable i.s.L.,
+or unstable (only that it is not exponentially stable)[4].
+
+
+3.4.2 Controllability of linear systems
+
+  Definition 3.1 (Controllability) A control system of the form
+                                          ẋ = f (x, u)
+
+  is called controllable if it is possible to construct an unconstrained input signal,
+  u(t), t ∈ [0, t f ], which will move the system from any initial state to any final state
+  in a finite interval of time, 0 < t < t f [5].
+
+For the linear system
+
+                                        ẋ = Ax + Bu,
+
+we can integrate this linear system in closed form, so it is possible to derive the
+exact conditions of controllability. In particular, for linear systems it is sufficient to
+demonstrate that there exists a control input which drives any initial condition to the
+origin.
+
+The special case of non-repeated eigenvalues
+Let us first examine a special case, which falls short as a general tool but may
+be more useful for understanding the intuition of controllability. Let's perform an
+eigenvalue analysis of the system matrix A, so that:
+
+                                         Av i = λ i v i ,
+
+where λ i is the ith eigenvalue, and v i is the corresponding (right) eigenvector. There
+will be n eigenvalues for the n × n matrix A. Collecting the (column) eigenvectors
+into the matrix V and the eigenvalues into a diagonal matrix Λ, we have
+
+                                         AV = VΛ.
+Here comes our primary assumption: let us assume that each of these n eigenvalues
+takes on a distinct value (no repeats). With this assumption, it can be shown that
+the eigenvectors v i form a linearly independent basis set, and therefore V −1 is well-
+defined.
+
+We can continue our eigenmodal analysis of the linear system by defining the modal
+coordinates, r, with:
+
+                                 x = Vr,      or    r = V −1 x.
+
+In modal coordinates, the dynamics of the linear system are given by
+
+                         ṙ = V −1 AVr + V −1 Bu = Λr + V −1 Bu.
+This illustrates the power of modal analysis; in modal coordinates, the dynamics
+diagonalize yielding independent linear equations:
+
+                            ṙ i = λ i r i + ∑ β ij u j ,              β = V −1 B.
+                                                  j
+
+
+Now the concept of controllability becomes clear. Input j can influence the dynamics
+in modal coordinate i if and only if β ij ≠ 0. In the special case of non-repeated
+eigenvalues, having control over each individual eigenmode is sufficient to (in
+finite time) regulate all of the eigenmodes[5]. Therefore, we say that the system is
+controllable if and only if
+
+                                    ∀i, ∃j such that β ij ≠ 0.
+
+A general solution Included only for completeness. Click to expand the
+details.
+
+A more general solution to the controllability issue, which removes our assumption
+about the eigenvalues, can be obtained by examining the time-domain solution of the
+linear equations. The solution of this system is
+                                                                   t
+                           x(t) = e At x(0) + ∫ e A(t−τ) Bu(τ)dτ.
+                                                               0
+
+Without loss of generality, lets consider the that the final state of the system is zero.
+Then we have:
+                                                          tf
+                                 x(0) = − ∫                    e −Aτ Bu(τ)dτ.
+                                                      0
+
+You might be wondering what we mean by e At ; a scalar raised to the power of a
+matrix..? Recall that e z is actually defined by a convergent infinite sum:
+                                                          1 2 1 3
+                                 ez = 1 + z +               z + z +. . . .
+                                                          2    6
+The notation e At uses the same definition:
+                                                      1         1
+                         e At = I + At +                (At) 2 + (At) 3 +. . . .
+                                                      2         6
+Not surprisingly, this has many special forms. For instance, if A is diagonalizable,
+e At = Ve Λt V −1 , where A = VΛV −1 is the eigenvalue decomposition of A [6]. The
+particular form we will use here is
+                                                       n−1
+                                     e −Aτ = ∑ α k (τ)A k .
+                                                       k=0
+
+This is a particularly surprising form, because the infinite sum above is represented
+by this finite sum; the derivation uses Sylvester's Theorem [5], [7]. Then we have,
+                           n−1               tf
+                  x(0) = − ∑ A k B ∫              α k (τ)u(τ)dτ
+                           k=0           0
+                           n−1                                               tf
+                       = − ∑ A k Bw k , where w k = ∫                             α k (τ)u(τ)dτ
+                           k=0                                           0
+
+                                                                                 ⎡ w0 ⎤
+                                                                                   w1
+                       = − [B AB A 2 B ⋯                                n−1 ]
+                                                                       A B n×(nm) w 2
+                                                                                             ⋮
+                                                                                          ⎣      ⎦
+                                                                                           w n−1
+The matrix containing the vectors B, AB, ... A n−1 B is called the controllability
+matrix. In order for the system to be controllable, for every initial condition x(0)
+ we must be able to find the corresponding vector w. This is only possible when the
+rows of the controllability matrix are linearly independent. Therefore, the condition
+of controllability is that this controllability matrix is full rank. In DRAKE you can
+obtain the controllability matrix for a linear system using ControllabilityMatrix,
+or check the rank condition directly using IsControllable.
+
+Note that a linear feedback to change the eigenvalues of the eigenmodes is not
+sufficient to accomplish our goal of getting to the goal in finite time. In fact, the
+open-loop control to reach the goal is easily obtained with a final-value LQR problem,
+and (for R = I) is actually a simple function of the controllability Grammian[7].
+
+Controllability vs. underactuated
+Analysis of the controllability of both the Acrobot and Cart-Pole systems reveals that
+the linearized dynamics about the upright are, in fact, controllable. This implies that
+the linearized system, if started away from the zero state, can be returned to the
+zero state in finite time. This is potentially surprising - after all the systems are
+underactuated. For example, it is interesting and surprising that the Acrobot can
+balance itself in the upright position without having a shoulder motor.
+
+The controllability of these model systems demonstrates an extremely important,
+point: An underactuated system is not necessarily an uncontrollable system.
+Underactuated systems cannot follow arbitrary trajectories, but that does not imply
+that they cannot arrive at arbitrary points in state space. However, the trajectory
+required to place the system into a particular state may be arbitrarily complex.
+
+The controllability analysis presented here is for linear time-invariant (LTI) systems.
+A comparable analysis exists for linear time-varying (LTV) systems. We will even see
+extensions to nonlinear systems; although it will often be referred to by the synonym
+of "reachability" analysis.
+
+Stabilizability of a linear system
+Closely related to controllability is the notion of stabilizability. For linear systems,
+stabilizability is a strictly weaker condition that controllability (a system can be
+stabilizable but not controllable, but not the other way around).
+
+
+  Definition 3.2 (Stabilizability of a linear system) A
+  control system of the form
+
+                                       ẋ = Ax + Bu
+  is called stabilizable if it is possible to construct an unconstrained input signal,
+  u(t), t ∈ [0, ∞], which results in
+
+                                       lim x(t) = 0.
+                                       t→∞
+
+
+
+
+Controllability requires that we arrive at the origin in a finite time, stabilizability
+allows for asympotitic convergence. Essentially, a system can still be stabilizable if
+the uncontrollable subspace is naturally stable.
+
+Interestingly, for nonlinear systems the relationship between stabilizability and
+controllability is much more subtle. In a famous (sometimes misquoted) result
+from Roger Brockett states that nonlinear controllability does not necessarily imply
+stabilizability by differentiable control policies[8].
+
+
+3.4.3 LQR feedback
+
+Controllability and stabilizability tell us that a trajectory to the fixed point exists, but
+does not tell us which one we should take or what control inputs cause it to occur.
+Why not? There are potentially infinitely many solutions. We have to pick one.
+
+The tools for controller design in linear systems are very advanced. In particular, as
+we describe in the linear optimal control chapter, one can easily design an optimal
+feedback controller for a regulation task like balancing, so long as we are willing to
+linearize the system around the operating point and define optimality in terms of a
+quadratic cost function:
+                       ∞
+     J(x 0 ) = ∫           [x T (t)Qx(t) + u T (t)Ru(t)]dt,   x(0) = x 0 , Q = Q T > 0, R = R T > 0.
+                   0
+
+The linear feedback matrix K used as
+
+                                                 u(t) = −Kx(t),
+
+is the so-called optimal linear quadratic regulator (LQR). Even without
+understanding the detailed derivation, we can quickly become practitioners of LQR.
+DRAKE provides a function,
+
+     K = LinearQuadraticRegulator(A, B, Q, R)
+
+for linear systems. It also provides a version
+
+     controller = LinearQuadraticRegulator(system, context, Q, R)
+
+that will linearize the system for you around an equilibrium and return the controller
+(in the original coordinates). Therefore, to use LQR, one simply needs to define the
+symmetric positive-definite cost matrices, Q and R. In their most common form, Q
+ and R are positive diagonal matrices, where the entries Q ii penalize the relative
+errors in state variable x i compared to the other state variables, and the entries R ii
+penalize actions in u i .
+
+Take a moment to appreciate this. If the linearized system is stabilizable, then for
+any (positive semi-definite) Q and (positive definite) R matrices, LQR will give us a
+stabilizing controller. If the system is not stabilizable, then LQR will tell us that no
+linear controller exists. Pretty amazing!
+
+
+ Example 3.5 (LQR for the Acrobot and Cart-Pole)
+ Take a minute to play around with the LQR controller for the Acrobot and the Cart-
+ Pole
+
+ Make sure that you take a minute to look at the code which runs during these
+ examples. Can you set the Q and R matrices differently, to improve the
+ performance?
+
+
+Simulation of the closed-loop response with LQR feedback shows that the task is
+indeed completed - and in an impressive manner. Oftentimes the state of the system
+has to move violently away from the origin in order to ultimately reach the origin.
+Further inspection reveals the (linearized) closed-loop dynamics are in fact non-
+minimum phase (acrobot has 3 right-half zeros, cart-pole has 1).
+
+
+ Example 3.6 (LQR for Quadrotors)
+ LQR works essentially out of the box for Quadrotors, if linearized around a nominal
+ fixed point (where the non-zero thrust from the propellers is balancing gravity).
+
+ or Click here for the animation.
+Note that LQR, although it is optimal for the linearized system, is not necessarily the
+best linear control solution for maximizing basin of attraction of the fixed-point. The
+theory of robust control(e.g., [9]), which explicitly takes into account the differences
+between the linearized model and the nonlinear model, will produce controllers
+which outperform our LQR solution in this regard.
+
+
+3.5 PARTIAL FEEDBACK LINEARIZATION
+In the introductory chapters, we made the point that the underactuated systems
+are not feedback equivalent to q̈ = u. Although we cannot always simplify the full
+dynamics of the system, it is still possible to linearize a portion of the system
+dynamics. The technique is called partial feedback linearization.
+
+Consider the cart-pole example. The dynamics of the cart are affected by the motions
+of the pendulum. If we know the model, then it seems quite reasonable to think that
+we could create a feedback controller which would push the cart in exactly the way
+necessary to counter-act the dynamic contributions from the pendulum - thereby
+linearizing the cart dynamics. What we will see, which is potentially more surprising,
+is that we can also use a feedback controller for the cart to feedback linearize the
+dynamics of the passive pendulum joint.
+
+We'll use the term collocated partial feedback linearization to describe a controller
+which linearizes the dynamics of the actuated joints. What's more surprising is
+that it is often possible to achieve non-collocated partial feedback linearization -
+a controller which linearizes the dynamics of the unactuated joints. The treatment
+presented here follows from [10].
+
+
+3.5.1 PFL for the Cart-Pole System
+
+Collocated
+Starting from the equations 18 and 19, we have
+
+                                       θ¨ = −ẍc − s
+                                ẍ(2 − c 2 ) − sc − θ˙2 s = f x
+
+Therefore, applying the feedback control
+
+                               f x = (2 − c 2 )ẍ d − sc − θ˙2 s                    (30)
+
+results in
+
+                                      ẍ =ẍ d
+                                      θ¨ = − ẍ d c − s,
+
+which are valid globally.
+
+Look carefully at the resulting equations. Of course, it says that we can impose
+whatever accelerations we like on the cart. But even the resulting equations of the
+pole happen to take a nice form here: they have been reduced to the equations of
+the simple pendulum (without a cart), where the torque input is now given instead
+by ẍc. It's as if we have a simple pendulum with torque control, except our command
+is modulated by a cos θ term, and this cos θ term is fundamental -- it's true that our
+control authority goes to zero when the pole is horizontal, because no amount of
+force on the cart in that configuration can act like a torque on the pole.
+
+Non-collocated
+Starting again from equations 18 and 19, we have
+                                                    θ¨ + s
+                                           ẍ = −
+                                                       c
+                                 ¨ − 2 ) − 2 tan θ − θ˙2 s = f x
+                                 θ(c
+                                     c
+Applying the feedback control
+                                              2 ¨d
+                                 f x = (c −     )θ − 2 tan θ − θ˙2 s                      (31)
+                                              c
+results in
+
+                                       θ¨ =θ¨d
+                                                 1 ¨d
+                                       ẍ = −      θ − tan θ.
+                                                 c
+Note that this expression is only valid when cos θ ≠ 0. Once again, we know that
+the force cannot create a torque when the pole is perfectly horizontal. In fact, the
+controller we have written will "blow-up" -- requesting infinite force at cos θ = 0; so
+make sure you saturate the command before you implement it on hardware (or even
+in simulation). Although it may come as a small consolation, at least we have that
+(c − 2c ) never goes to zero; in fact you can check for yourself that |c − 2c | ≥ 1.
+
+
+3.5.2 General form
+
+For systems that are trivially underactuated (torques on some joints, no torques on
+other joints), we can, without loss of generality, reorganize the joint coordinates in
+any underactuated system described by the manipulator equations into the form:
+
+                                   M 11 q̈ 1 + M 12 q̈ 2 = τ 1 ,                          (32)
+                                   M 21 q̈ 1 + M 22 q̈ 2 = τ 2 + u,                       (33)
+
+with q ∈ R n , q 1 ∈ R l , q 2 ∈ R m , l = n − m. q 1 represents all of the passive joints, and
+q 2 represents all of the actuated joints, and the τ = τ g − Cq̇ terms capture all of the
+Coriolis and gravitational terms, and
+
+                                     M(q) = [M 11        M 12 ].
+                                             M 21        M 22
+
+Fortunately, because M is uniformly (e.g. for all q) positive definite, M 11 and M 22 are
+also positive definite, by the Schur complement condition for positive definiteness.
+
+Collocated linearization
+Performing the same substitutions into the full manipulator equations, we get:
+
+                                   q̈ 1 = M −1
+                                            11 [τ 1 − M 12 q̈ 2 ]                         (34)
+                       (M 22 − M 21 M 11 M 12 )q̈ 2 − τ 2 + M 21 M −1
+                                       −1
+                                                                   11 τ 1 = u             (35)
+
+It can be easily shown that the matrix (M 22 − M 21 M −1
+                                                      11 M 12 ) is invertible[10]; we can
+see from inspection that it is symmetric. PFL follows naturally, and is valid globally.
+
+Non-collocated linearization
+                                   q̈ 2 = M + 12 [τ 1 − M 11 q̈ 1 ]                       (36)
+                       (M 21 − M 22 M + 12 M                         +
+                                             11 )q̈ 1 − τ 2 + M 22 M 12 τ 1 = u           (37)
+
+where M + 12 is a Moore-Penrose pseudo-inverse. This inverse provides a unique
+solution when the rank of M 12 equals l, the number of passive degrees of freedom in
+the system (it cannot be more, since the matrix only has l rows). The rank condition
+in this context is sometimes called the property of "Strong Inertial Coupling". It is
+state dependent; in the cart-pole example above M 12 = cos θ and drops rank exactly
+when cos θ = 0. A system has Global Strong Inertial Coupling if it exhibits Strong
+Inertial Coupling in every state.
+
+Task-space partial feedback linearization
+In general, we can define some combination of active and passive joints that we
+would like to control. This combination is sometimes called a "task space". Consider
+an output function of the form,
+
+                                                 y = h(q),
+
+with y ∈ R p , which defines the task space. Define H 1 = ∂q
+                                                          ∂h
+                                                             1
+                                                               , H 2 = ∂q
+                                                                       ∂h
+                                                                          2
+                                                                            , H = [H 1 , H 2 ].
+
+
+   Theorem 3.1 - Task Space PFL
+   If the actuated joints are commanded so that
+
+                                      ¯ + [ÿ d − Hq̇
+                               q̈ 2 = H           ˙ − H 1 M −1 τ 1 ],                     (38)
+                                                            11
+
+
+   where H  ¯ = H 2 − H 1 M −1 M 12 . and H
+                            11
+                                          ¯ + is the right Moore-Penrose pseudo-
+   inverse,
+                                          ¯+ =H
+                                          H   ¯ T (H
+                                                   ¯H¯ T ) −1 ,
+
+   then we have
+
+                                                  ÿ = ÿ d .                             (39)
+
+   subject to
+
+                                                    ¯ = p,
+                                              rank (H)                                    (40)
+
+   Proof Sketch. Differentiating the output function we have
+
+                                                  ẏ = Hq̇
+                                             ˙ + H 1 q̈ 1 + H 2 q̈ 2 .
+                                        ÿ = Hq̇
+
+   Solving 32 for the dynamics of the unactuated joints we have:
+
+                                        q̈ 1 = M −1
+                                                 11 (τ 1 − M 12 q̈ 2 )                    (41)
+
+   Substituting, we have
+
+                                ˙ + H 1 M −1 (τ 1 − M 12 q̈ 2 ) + H 2 q̈ 2
+                            ÿ =Hq̇                                                       (42)
+                                          11
+                               =Hq̇ ¯ 2 + H 1 M −1 τ 1
+                                ˙ + Hq̈                                                   (43)
+                                                            11
+                                    d
+                              =ÿ                                                         (44)
+
+   Note that the last line required the rank condition (40) on H
+                                                               ¯ to ensure that the
+   rows of H are linearly independent, allowing HH = I.
+           ¯                                     ¯ ¯ +
+
+
+
+
+In order to execute a task space trajectory one could command
+
+                                ÿ d = K d (ẏ d − ẏ) + K p (y d − y).
+
+Assuming the internal dynamics are stable, this yields converging error dynamics
+when K p , K d > 0[4], which implies y(t) → y d (t). For a position control robot, the
+acceleration command of (38) suffices. Alternatively, a torque command follows by
+substituting (38) and (41) into (33).
+ Example 3.7 (End-point trajectory following with the
+ Cart-Pole system)
+ Consider the task of trying to track a desired kinematic trajectory with the
+ endpoint of pendulum in the cart-pole system. With one actuator and kinematic
+ constraints, we might be hard-pressed to track a trajectory in both the horizontal
+ and vertical coordinates. But we can at least try to track a trajectory in the vertical
+ position of the end-effector.
+
+ Using the task-space PFL derivation, we have:
+
+                                       y = h(q) = −l cos θ
+                                           ẏ = lθ˙ sin θ
+
+ If we define a desired trajectory:
+                                                 l  l
+                                     y d (t) =     + sin(t),
+                                                 2  4
+ then the task-space controller is easily implemented using the derivation above.
+
+
+The task space derivation above provides a convenient generalization of the partial
+feedback linearization (PFL) [10], which encompasses both the collocated and non-
+collocated results. If we choose y = q 2 (collocated), then we have
+
+                                            ˙ = 0, H
+                          H 1 = 0, H 2 = I, H             ¯ + = I.
+                                                   ¯ = I, H
+
+From this, the command in (38) reduces to q̈ 2 = q̈ d2 . The actuator command is then
+
+                         u = M 21 M −1                d             d
+                                    11 (τ 1 − M 12 q̈ 2 ) + M 22 q̈ 2 − τ 2 ,
+
+and the rank condition (40) is always met.
+
+If we choose y = q 1 (non-collocated), we have
+
+                                                   ¯ = −M −1 M 12 .
+                                            ˙ = 0, H
+                          H 1 = I, H 2 = 0, H             11
+
+The rank condition (40) requires that rank(M 12 ) = l, in which case we can write
+¯ + = −M + M 11 , reducing the rank condition to precisely the "Strong Inertial
+H        12
+Coupling" condition described in [10]. Now the command in (38) reduces to
+
+                                    q̈ 2 = M +                 d
+                                             12 [τ 1 − M 11 q̈ 1 ]                      (45)
+
+The actuator command is found by substituting (45) into (33), yielding the same
+results as in [10].
+
+
+3.6 SWING-UP CONTROL
+
+3.6.1 Energy shaping
+
+Recall in the last chapter, we used energy shaping to swing up the simple pendulum.
+This idea turns out to be a bit more general than just for the simple pendulum. As
+we will see, we can use similar concepts of "energy shaping" to produce swing-up
+controllers for the acrobot and cart-pole systems. It's important to note that it only
+takes one actuator to change the total energy of a system.
+
+Although a large variety of swing-up controllers have been proposed for these model
+systems (c.f. [11], [12], [13], [14], [15], [16], [1], [17]), the energy shaping controllers
+tend to be the most natural to derive and perhaps the most well-known.
+3.6.2 Cart-Pole
+
+Let's try to apply the energy-shaping ideas to the cart-pole system. The basic idea,
+from [18], is to use collocated PFL to simplify the dynamics, use energy shaping to
+regulate the pendulum to its homoclinic orbit, then to add a few terms to make sure
+that the cart stays near the origin. This is a bit surprising... if we want to control the
+pendulum, shouldn't we use the non-collocated version? Actually, we ultimately want
+to control both the cart and the pole, and we will build on the collocated version
+both because it avoids inverting the cos θ term that can go to zero and because (when
+all parameters are set to 1) we were left with a particularly simple form of the
+equations:
+
+                                                ẍ = u                                (46)
+                                             ¨
+                                             θ = −uc − s.                             (47)
+
+The first equation is clearly simple, but even the second equation is exactly the
+equations of a decoupled pendulum, just with a slightly odd control input that is
+modulated by cos θ.
+
+Let us regulate the energy of this decoupled pendulum using energy shaping. The
+energy of the pendulum (a unit mass, unit length, simple pendulum in unit gravity)
+is given by:
+                                                   1 ˙2
+                                        E(x) =       θ − cos θ.
+                                                   2
+The desired energy, equivalent to the energy at the desired fixed-point, is
+
+                                                E d = 1.
+
+Again defining E(x) = E(x) − E d , we now observe that
+               ~
+
+                                       ˙~
+                                       E(x)  ˙
+                                            =E(x) = θ˙θ¨ + θs
+                                                           ˙
+                                             ˙             ˙
+                                            =θ[−uc − s] + θs
+                                              = − uθ˙ cos θ.
+
+Therefore, if we design a controller of the form
+                                                    ~
+                                       u = kθ˙ cos θE,       k>0
+
+the result is
+                                          ~˙                ~
+                                          E  = −kθ˙2 cos 2 θE.
+
+This guarantees that |E| is non-increasing, but isn't quite enough to guarantee that
+                        ~
+
+it will go to zero. For example, if θ = θ˙ = 0, the system will never move. However, if
+we have that
+                               t
+                          ∫ θ˙2 (t ′ ) cos 2 θ(t ′ )dt ′ → ∞,     as t → ∞,
+                           0
+
+then we have E(t) → 0. This condition, a version of the LaSalle's theorem that we will
+               ~
+develop in our notes on Lyapunov methods, is satisfied for all but the trivial constant
+trajectories at fixed points.
+
+Now we return to the full system dynamics (which includes the cart). [18] and [19]
+use the simple pendulum energy controller with an addition PD controller designed
+to regulate the cart:
+                                                      ~
+                                   ẍ d = k E θ˙ cos θE − k p x − k d ẋ.
+
+[18] provides a proof of convergence for this controller with some nominal
+parameters. [11] provides a slightly different controller derived directly from a
+Lyapunov argument.
+
+
+
+
+  Figure 3.4 - Cart-Pole Swingup: Example phase plot of the pendulum subsystem
+  using energy shaping control. The controller drives the system to the homoclinic
+          orbit, then switches to an LQR balancing controller near the top.
+
+
+3.6.3 Acrobot
+
+Swing-up control for the acrobot can be accomplished in much the same way. [14]
+- pump energy. Clean and simple. No proof. Slightly modified version (uses arctan
+instead of sat) in [20]. Clearest presentation in [19].
+
+Use collocated PFL. (q̈ 2 = q̈ 2d ).
+
+                                                   1 T
+                                       E(x) =        q̇ Mq̇ + U(x).
+                                                   2
+                                                E d = U(x ∗ ).
+                                                             ~
+                                                   ū = q̇ 1 E.
+
+                                       q̈ 2d = −k 1 q 2 − k 2 q̇ 2 + k 3 ū,
+
+Extra PD terms prevent proof of asymptotic convergence to homoclinic orbit. Proof
+of another energy-based controller in [13].
+
+
+3.6.4 Discussion
+
+The energy shaping controller for swing-up presented here is a pretty faithful
+representative from the field of nonlinear underactuated control. Typically these
+control derivations require some clever tricks for simplifying or canceling out terms
+in the nonlinear equations, then some clever Lyapunov function to prove stability.
+In these cases, PFL was used to simplify the equations, and therefore the controller
+design.
+
+We will see another nice example of changing coordinates in the nonlinear equations
+to make the problem easier when we study "differential flatness" for trajectory
+optimization. This approach is perhaps most famous these days for very dynamic
+trajectory planning with quadrotors.
+
+These controllers are important, representative, and relevant. But clever tricks
+with nonlinear equations seem to be fundamentally limited. Most of the rest of
+the material presented in this book will emphasize more general computational
+approaches to formulating and solving these and other control problems.
+
+
+3.7 OTHER MODEL SYSTEMS
+The acrobot and cart-pole systems are just two of the model systems used heavily in
+underactuated control research. Other examples include:
+
+     •   Pendubot
+     •   Inertia wheel pendulum
+     •   Furuta pendulum (horizontal rotation and vertical pendulum)
+     •   Hovercraft
+
+
+3.8 EXERCISES
+
+Exercise 3.1 (Cart-Pole: Linearization and Balancing)
+ For this exercise you will work exclusively in . You will be asked to complete the
+ following steps.
+
+      a. Derive the state-space dynamics ẋ = f(x, u) of the cart-pole system.
+      b. Linearize the dynamics from point (a) around the unstable equilibrium
+         point.
+      c. Analyze the linearization error for different values of the state x and the
+         control u.
+      d. Among the states from point (c), identify which ones are stabilized to the
+         origin by the LQR controller.
+
+
+
+Exercise 3.2 (Cart-Poles: Writing URDFs and balancing
+with LQR)
+ For this exercise you will work in . You will complete the following steps.
+
+      a. Construct the cart-pole pendulum URDF structure for the single
+         pendulum cart-pole..
+      b. Extend the single pendulum cart-pole to a double pendulum cart-pole
+         by modifying the URDF model of the robot and testing LQR's ability to
+         control it.
+
+
+
+Exercise 3.3 (Controllability of Discrete and Continuous
+LTI Systems)
+      a. (2-D grid with discrete double integrator) Consider a discretized grid
+         world where
+
+                                 x = [x 1 ], and x 1 [n], x 2 [n] ∈ Z.
+                                      x2
+
+          The dynamics of x[n] is a discrete-time version of double integrator,
+
+                                   x[n + 1] = [x 1 [n] + x 2 [n]],
+                                               x 2 [n] + u[n]
+
+          where the control input u[n] ∈ Z is also an integer.
+     1. Suppose we represent the discretized double integrator
+        dynamics on the following graph, where the nodes s i,j represent
+        state vector values (x = s i,j means x 1 = i, x 2 = j) and edges are
+        state transitions defined by a control law. In the following
+        truncated graph, draw the edges when u = −1, u = 0, and u = 1
+        . (Please draw edges for all the nine nodes in the truncated
+        graph. If a node trainsitions to another node outside the graph,
+        please draw the destination node as well.)
+
+
+
+
+     2. Suppose we start from s 0,0 , construct a control input sequence (
+        u[n] could be a function of time step and can take any arbitrary
+        intger values) to reach an arbitrary state s i,j that satisfies
+        j > i > 0. What would be the minimal number of time steps
+        needed to reach any s i,j that satisfies j > i > 0? Show that the
+        number you've chosen is indeed minimum.
+     3. Now consider a more general case, from an arbitrary initial
+        state s i1 ,j1 , can you find a control input sequence u[n] with the
+        same number of time steps as in (2) that allows the state to
+        reach any final state s i2 ,j2 ? Also show that the number you've
+        chosen is minimum.
+b.   1. Considering linear systems
+
+                                    ẋ = Ax + Bu,
+
+        are the following linear systems controllable?
+
+                     A 1 = [1   0], B = [0];
+                                     1          A 2 = [1 0], B 2 = [1];
+                            0   1        1             0 1          1
+
+
+                                             ⎡0     0   1   0⎤    ⎡0⎤
+             A 3 = [0 1], B 3 = [0];     A4 = 0     0   0   1 ,B = 0 .
+                                                                4
+                    0 0          1            0     1   0   0      1
+                                             ⎣                ⎦   ⎣ ⎦
+                                              0     2   0   0      1
+
+        You should only need the conditions described in the definition
+        of controllability to explain your conclusion. You can also use
+        the more general tools found in this collapsable section; these
+        will prove especially for the (A 4 , B 4 ) matrix pair.
+                     2. Consider the two systems, (A 3 , B 3 ) and (A 4 , B 4 ). Can you make
+                        a conclusion whether these two systems are underactuated?
+                        (Note that the definition of underactuation requires the system
+                        to be interpreted as a second-order system, i.e., x = [q, q̇] T )
+
+
+
+Exercise 3.4 (Comparison between stability of nonlinear
+system and linearization)
+ In this problem, we use phase portraits to examine how linearization technique
+ helps with local stability analysis for nonlinear systems and its limitations using
+ the nonlinear pendulum with zero torque as an example. The pendulum
+ parameters are chosen as m = 1, l = 1, g = 9.81. Follow the exercises below and
+ complete the graphical analysis for equilibrium points x ∗ = [0, 0] T , x ∗ = [π, 0] T ,
+ which will guide you to studying the systems. When you are done, populate this
+ table:
+
+                            sign          sign        stable       Asymp.          Exp.
+                          (Re(λ 1 ))    (Re(λ 2 ))     i.s.L.      Stable         Stable
+    Nonlinear
+        b = 0,              N/A           N/A
+    x ∗ = [0, 0] T
+    Nonlinear
+        b = 0,              N/A           N/A
+    x ∗ = [π, 0] T
+   Linearization
+        b = 0,
+    x ∗ = [0, 0] T
+   Linearization
+        b = 0,
+    x ∗ = [π, 0] T
+    Nonlinear
+        b = 1,              N/A           N/A
+    x ∗ = [0, 0] T
+    Nonlinear
+        b = 1,              N/A           N/A
+    x ∗ = [π, 0] T
+   Linearization
+        b = 1,
+    x ∗ = [0, 0] T
+   Linearization
+        b = 1,
+    x ∗ = [π, 0] T
+
+      a. Let's first look at an undamped pendulum b = 0.
+              1. Using as an example, draw the phase portrait using
+                   plot_2d_phase_portrait function around equilibrium x ∗ . Is
+                   the nonlinear undamped pendulum stable i.s.L.? asymptotically
+                   stable? exponentially stable?
+              2. Derive the linearization of the undamped nonlinear pendulum
+                   around equilibrium x ∗ . Compute the eigenvalues of the Jacobian
+                     ∂f
+                   [ ∂x ] x=x∗ , what are the signs of the real parts of these two
+                   eigenvalues, sign(Re(λ 1 )), sign(Re(λ 2 ))?
+              3. Using           phase        portrait,     is    the   linearized   system
+                           ∂f
+                   ẋ = [ ∂x  ] x=x∗ (x − x ∗ ) stable i.s.L.? exponentially stable?
+    b. Now let's consider a pendulum with damping coefficient b = 1.
+           1. Using as an example, draw the phase portrait using
+               plot_2d_phase_portrait function around equilibrium x ∗ . Is
+               the nonlinear damped pendulum stable i.s.L.? asymptotically
+               stable? exponentially stable?
+           2. Derive the linearization of the damped nonlinear pendulum
+               around equilibrium x ∗ . Compute the eigenvalues of the Jacobian
+                 ∂f
+               [ ∂x ] x=x∗ , what are the signs of the real parts of these two
+               eigenvalues, sign(Re(λ 1 )), sign(Re(λ 2 ))?
+           3. Using          phase        portrait,     is    the   linearized   system
+                       ∂f
+               ẋ = [ ∂x  ] x=x∗ (x − x ∗ ) stable i.s.L.? exponentially stable?
+
+
+
+
+REFERENCES
+   1. Richard M. Murray and John Hauser, "A case Study in Approximate
+      Linearization: The Acrobot Example", Memorandum No. UCB/ERL
+      (unknown) , April, 1991.
+
+   2. M. W. Spong, "Underactuated Mechanical Systems", Control Problems in
+      Robotics and Automation , 1997.
+
+   3. Hassan K. Khalil, "Nonlinear Systems", Prentice Hall , December, 2001.
+
+   4. Jean-Jacques E. Slotine and Weiping Li, "Applied Nonlinear Control",
+      Prentice Hall , October, 1990.
+
+   5. Katsuhiko Ogata, "Modern            Control     Engineering",     Prentice    Hall
+      Incorporated , August, 1996.
+
+   6. Gilbert Strang, "Introduction to Linear Algebra", Wellesley-Cambridge
+      Press , October, 1998.
+
+   7. Chi-Tsong Chen, "Linear System Theory and Design", Oxford University
+      Press , Sept 10, 1998.
+
+   8. R.W. Brockett, "Asymptotic stability and feedback stabilization", Differential
+      Geometric Control Theory , pp. 181-191, 1983.
+
+   9. Kemin Zhou and John C. Doyle, "Essentials of Robust Control", Prentice Hall
+      , 1997.
+
+  10. Mark Spong, "Partial feedback linearization of underactuated mechanical
+      systems", Proceedings of the IEEE International Conference on Intelligent
+      Robots and Systems , vol. 1, pp. 314-321, September, 1994.
+
+  11. Isabelle Fantoni and Rogelio Lozano, "Non-linear Control for Underactuated
+      Mechanical Systems", Springer-Verlag , 2002.
+
+  12. Araki and N.; Okada and M.; Konishi and Y.; Ishigaki and H.;, "Parameter
+      identification and swing-up control of an Acrobot system", International
+      Conference on International Technology, 2005.
+
+  13. Xin Xin and M. Kaneda, "New analytical results of the energy based
+      swinging up control of the Acrobot", Proceedings of the 43rd IEEE
+      Conference on Decision and Control (CDC) , vol. 1, pp. 704 - 709, Dec, 2004.
+
+  14. Mark W. Spong, "Swing up control of the Acrobot", Proceedings of the
+      IEEE International Conference on Robotics and Automation (ICRA) , pp.
+        2356-2361, 1994.
+
+   15. Arun D. Mahindrakar and Ravi N. Banavar, "A swing-up of the acrobot
+       based on a simple pendulum strategy", International Journal of Control, vol.
+       78, no. 6, pp. 424-429, April, 2005.
+
+   16. M.D. Berkemeier and R.S. Fearing, "Tracking fast inverted trajectories of
+       the underactuated Acrobot", Robotics and Automation, IEEE Transactions
+       on, vol. 15, no. 4, pp. 740-750, Aug, 1999.
+
+   17. Xu-Zhi Lai and Jin-Hua She and Simon X. Yang and Min Wu, "Stability
+       Analysis and Control Law Design for Acrobots", Proceedings of the 2006
+       IEEE International Conference on Robotics and Automation , May, 2006.
+
+   18. Chung Choo Chung and John Hauser, "Nonlinear Control of a Swinging
+       Pendulum", Automatica, vol. 31, no. 6, pp. 851-862, June, 1995.
+
+   19. Mark W. Spong, "Energy Based Control of a Class of Underactuated
+       Mechanical Systems", Proceedings of the 1996 IFAC World Congress , 1996.
+
+   20. Mark Spong, "The Swingup Control Problem for the Acrobot", IEEE Control
+       Systems Magazine, vol. 15, no. 1, pp. 49-55, February, 1995.
+
+
+Previous Chapter                Table of contents                    Next Chapter
+Accessibility                                               © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for         Walking,       Running,        Swimming,       Flying,     and
+Manipulation
+
+Russ Tedrake
+
+                                                   © Russ Tedrake, 2024
+                                                Last modified 2024-3-24.
+             How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                  Table of contents                     Next Chapter
+
+
+

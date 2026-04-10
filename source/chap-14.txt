@@ -1,0 +1,576 @@
+CHAPTER 14
+Robust    and                                                Stochastic
+Control
+My goal of presenting a relatively consumable survey of a few of the main ideas is
+perhaps more important in this chapter than any other. It's been said that "robust
+control is encrypted" (as in you need to know the secret code to get in). The culture
+in the robust control community has been to leverage high-powered mathematics,
+sometimes at the cost of offering more simple explanations. This is unfortunate, I
+think, because robotics and machine learning would benefit from a richer connection
+to these tools, and are perhaps destined to reinvent many of them.
+
+The classic reference for robust control is [1]. [2] has a treatment that does more
+of its development in the time-domain and via Riccati equations; I will do the same
+here.
+
+
+14.1 STOCHASTIC MODELS
+So far in the notes, we have concerned ourselves primarily with known,
+deterministic systems. In the stochastic systems chapter, we started our study of
+nonlinear dynamics of stochastic systems, which can be beautiful! In this chapter we
+will begin to consider computational tools for analysis and control of those systems.
+Stochasticity can come in many forms... we may not know the governing equations
+(e.g. the coefficient of friction in the joints), our robot may be walking on unknown
+terrain, subject to unknown disturbances, or even be picking up unknown objects.
+There are a number of mathematical frameworks for considering this uncertainty;
+for our purposes this chapter will generalizing our thinking to equations of the form:
+
+                ẋ = f (x, u, w, t)   or     x[n + 1] = f (x[n], u[n], w[n], n),
+
+where w is a new random input signal to the equations capturing all of this potential
+variability. Although it is certainly possible to work in continuous time, and treat w(t)
+ as a continuous-time random signal (c.f. Wiener process), the notation and intuition
+is a bit simpler when we work with w[n] as a discrete-time random signal. For this
+reason, we'll devote our attention in this chapter to the discrete-time systems.
+
+In order to simulate equations of this form, or to design controllers against them, we
+need to define the random process that generates w[n]. It is typical to assume the
+values w[n] are independent and identically distributed (i.i.d.), meaning that w[i] and
+w[j] are uncorrelated when i ≠ j. As a result, we typically define our distribution via
+a probability density w[n] ∼ p w (w). This is not as limiting as it may sound... if we wish   The notation
+to treat temporally-correlated noise (e.g. "colored noise") the format of our                 w[n] ∼ p w (w) denotes
+equations is rich enough to support this by adding additional state variables; we'll          that w[n] is "drawn
+give an example below of a "whitening filter" for modeling wind gusts. The other              from" the distribution
+source of randomness that we will now consider in the equations is randomness in              p w (x).
+the initial conditions; we will similarly define a probability density x[0] ∼ p 0 (x).
+
+This modeling framework is rich enough for us to convey the key ideas; but it is not
+quite sufficient for all of the systems I am interested in. In DRAKE we go to additional
+lengths to support more general cases of stochastic systems. This includes modeling
+system parameters that are drawn from random each time the model is initialized,
+but are fixed over the duration of a simulation; it is possible but inefficient to
+model these as additional state variables that have no dynamics. In other problems,
+even the dimension of the state vector may change in different realizations of the
+problem! Consider, for instance, the case of a robot manipulating random numbers
+of dishes in a sink. I do not know many control formulations that handle this type of
+randomness well, and I consider this a top priority to think more about! (We'll begin
+to address it in the output feedback chapter.)
+
+
+14.2 COSTS AND CONSTRAINTS FOR STOCHASTIC SYSTEMS
+Given a stochastic model, what sort of cost function should we write in order
+to capture the desired aspect of performance? There are a number of natural
+choices, which provide nice trade-offs between capturing the desired phenomena
+and computational tractability.
+
+Remember that x[n] is now a random variable, so we want to write our cost and
+constraints using the distribution described e.g. p n (x). Broadly speaking, one might
+specify a cost in a handful of ways:
+
+      • Average cost, E[∑ n ℓ(x[n], u[n])], or some time-averaged/discounted
+        variant. This is by far the most popular choice (especially in reinforcement
+        learning), because it preserves the dynamic programming recursion for
+        additive cost.
+      • Worst-case cost, e.g. min u[⋅] max x[0],w[⋅] ∑ n ℓ(x[n], u[n]). When we are able to
+        upper-bound this cost and push down on that bound, then this is sometimes
+        call guaranteed cost control.
+      • Relative worst-case (aka "gain bounds"). Even for linear systems,
+        bounding the absolute performance (for all w) leads to vacuous bounds; we
+        can do much better by evaluating our performance metric relative to the
+        magnitude of the disturbance input.
+      • Value at Risk (VaR) and other related metrics from economics and
+        operations research. VaR(α) is the maximum cost if we ignore the tails of
+        the distribution (worse outcomes whose combined probability is at most α
+        ). Note that VaR is easy to understand, but the related quantity "conditional
+        value at risk" (CVaR) has superior mathematical properties, including
+        connections to convex optimization [3].
+      • Regret formulations try to minimize the difference between the designed
+        controller and e.g. an optimal controller in some class that has access
+        to privileged information, such as knowing a priori the disturbances w[n].
+        These formulations have become popular in the field of online optimization,
+        and we are now starting to see "regret bounds" for control.
+
+Similarly, we can think about how to generalize our deterministic constraints, e.g.
+g(x) ≤ 0, into a the stochastic framework:
+
+      • Chance constraints, which take the form e.g. Pr[g(x) > 0] ≤ α. For
+        instance, we might like to guarantee that the probability that our airplane
+        will crash into a tree is less that α. Even for Gaussian uncertainty and
+        polytopic constraints, these quantities can be hard to evaluate exactly;
+        we often end up making approximations[4] though there is some hope to
+        provide rigorous bounds with Lyapunov-like arguments [5].
+      • Worst-case constraints, which are the limit of the chance constraints
+        when we take α → 0, tend to be much more amenable to computation, and
+        connect directly to reachability analysis.
+
+The term "robust control" is typically associated with the class of techniques that
+try to guarantee some worst-case performance or a worst-case bound (e.g. the gain
+bounds). The term "stochastic optimal control" or "stochastic control" is typically
+used as a catch-all for other methods that reason about stochasticity, without
+necessarily providing the strict robustness guarantees.
+
+It's important to realize that proponents of robust control are not necessarily
+pessimistic by nature; there is a philosophical stance about how difficult it can be
+to model the true distribution of randomness that a control system will face in the
+world. Worst-case analysis typically requires only a definition of the set of possible
+values that the random variable can take, and not a detailed distribution over those
+possible values. It may be more practical to operationalize a concept like "this UAV
+will not crash so long as the peak wind gusts are below 35 mph" than requiring
+a detailed distribution over wind gust probabilities. But this simpler specification
+does come at some cost -- worst-case certificates are often pessimistic about the
+true performance of a system, and optimizing worst-case performance can lead to
+conservatism in the control design.
+
+
+14.3 FINITE MARKOV DECISION PROCESSES
+The Bellman equation.
+
+Discounted cost. Infinite-horizon average cost.
+
+We already had quick preview into stochastic optimal control in one of the cases
+where it is particularly easy: finite Markov Decision Processes (MDPs).
+
+
+14.4 LINEAR OPTIMAL CONTROL
+
+14.4.1 Stochastic LQR
+
+Let's consider a stochastic extension of the (discrete-time) LQR problem, where the
+system is now subjected to additive Gaussian white noise:
+
+                            x[n + 1] = Ax[n] + Bu[n] + w[n],
+                          E [w[i]] = 0, E [w[i]w T [j]] = δ ij Σ w ,
+
+where δ ij is one if i = j and zero otherwise, and Σ w is the covariance matrix of the
+disturbance, and we take the average cost:
+                   ∞
+           min E [∑ x T [n]Qx[n] + u T [n]Ru[n]],       Q = Q T ⪰ 0, R = R T ≻ 0.
+                  n=0
+
+Note that we saw one version of this already when we discussed policy search for
+LQR.
+
+In the standard LQR derivation, we started by assuming a quadratic form for the
+cost-to-go function. Is that a suitable starting place for this stochastic version? We've
+already studied the dynamics of a linear system subjected to Gaussian noise, and
+learned that (at best) we should expect it to have a Gaussian stationary distribution.
+But that sounds problematic, no? If the system can not drive the system to zero and
+stay at zero in order to stop accruing cost, then won't the infinite-horizon cost be
+infinite (regardless of the controller)?
+
+Yes. The cost-to-go for this problem is infinite! But it turns out that it still has enough
+structure for us to work with. In particular, let's "guess" a cost-to-go function of the
+form:
+
+                                       J n (x) = x T S n x + c n ,
+
+where c n is a (scalar) constant. Now we can write the Bellman equation and do some
+algebra:
+
+      J n (x) = min E w [x T Qx + u T Ru + [Ax + Bu + w] T S n+1 [Ax + Bu + w] + c n+1 ]
+                u
+            = min[x T Qx + u T Ru + [Ax + Bu] T S n+1 [Ax + Bu] + c n+1
+                u
+                    + E w [[Ax + Bu] T S n+1 w + w T S n+1 [Ax + Bu]] + E w [w T w]]
+            = min[x T Qx + u T Ru + [Ax + Bu] T S n+1 [Ax + Bu] + c n+1 + tr(Σ w )].
+                u
+
+The second line follows by simply pulling all of the deterministic terms outside of
+the expected value. The third line follows by observing that x and u are uncorrelated
+with w, and E[w] = 0, so those cross terms are zero in expectation. Notice that, apart
+from the c n+1 and Σ w , the remaining terms are exactly the same as the deterministic
+(discrete-time) LQR version.
+
+Remarkably, we can therefore achieve our dynamic programming recursion by using
+S n as the solution of the discrete Riccati equation, and c n = c n+1 + tr(Σ w ). As we take
+n → ∞, S n converges to the steady-state solution to the algebraic Riccati equation,
+and only c n grows to infinity. As a result, even though the cost-to-go is infinite, the
+optimal control is still well defined: it is the same u ∗ = −Kx that we obtain from the
+deterministic LQR problem!
+
+Take note of the fact that the true cost-to-go blows up to infinity. In reinforcement
+learning, for instance, it is common practice to avoid this blow-up by considering
+discounted-cost formulations,
+                                 ∞
+                                ∑ γ n ℓ(x[n], u[n]),       0 < γ ≤ 1,
+                                n=0
+
+or average-cost formulations,
+
+                                          1 N
+                                      lim   ∑ ℓ(x[n], u[n]).
+                                      N→∞ N
+                                            n=0
+
+These are satisfactory solutions to the problem, but please make sure to understand
+why they must be used.
+
+
+14.4.2 Non-i.i.d. disturbances
+
+The LQR derivation above assumed that the disturbances w[n] were independent and
+identically distributed (i.i.d.). But many of the disturbances we would like to model
+are not i.i.d.. For instance, consider a UAV flying in the wind. The wind is correlated
+over time, sometimes building up to gusts but even those gusts are relatively long
+compared to any the sampling rate of a control system.
+
+In fact, the standard models of wind are typically the output of a Gaussian i.i.d.
+random signal passed through a linear low-pass filter [6]. This suggests a very
+natural approach to using LQR to stabilize a UAV in the wind: design the controller
+for the joint wind + UAV system. The state of this system contains both the state of
+the UAV and the state of the wind, so the resulting controller will have the form
+
+                                         u = −K [ x uav ].
+                                                 x wind
+In practice, this means that the controller will need to rely on an online estimator
+for the wind state in addition to the standard (UAV) state estimator.
+
+
+ Example 14.1 (A quadrotor flying in the wind.)
+
+14.4.3 L 2 gain
+
+Which cost function should we use to do worst-case design and analysis for linear
+systems? Certainly we can put an absolute bound on the magnitude of w, and
+perform reachability analysis (we will do it below). But knowing that the dependency
+on w is linear allows us to do something more natural, which can lead to tighter
+bounds. In particular, we expect the magnitude of the deviation in x compared to
+the undisturbed case to be proportional to the magnitude of the disturbance, w. So
+the natural bound for a linear system is a relative bound on the magnitude of the
+response (from zero initial conditions) relative to the magnitude of the disturbance.
+
+Typically, this is done with the a scalar "L 2 gain", γ, defined as:
+                                                                T
+                                                               ∫ 0 ∥x(t)∥ 2 dt
+              argmin γ   subject to            sup           T
+                                                                                 ≤ γ 2,   or
+                                                          ∫ 0 ∥w(t)∥ 2 dt
+                                        w(⋅)∈∫ ∥w(t)∥ 2 dt≤∞
+
+                                                         ∑N0 ∥x[n]∥
+                                                                    2
+              argmin γ   subject to        sup             N
+                                                                       ≤ γ 2.
+                                    w[⋅]∈∑ n ∥w[n]∥ 2 ≤∞ ∑ 0 ∥w[n]∥ 2
+
+
+The name "L 2 gain" comes from the use of the ℓ 2 norm on the signals w(t) and x(t),
+which is assumed only to be finite.
+
+More often, these gains are written not in terms of x[n] directly, but in terms of some
+"performance output", z[n]. For instance, if would would like to bound the cost of a
+quadratic regulator objective as a function of the magnitude of the disturbance, we
+can minimize
+
+                                         ∑N
+                                          0 ∥z[n]∥
+                                                   2
+                                                                                √
+             min    subject to    sup    N
+                                                          ≤ γ 2,        z[n] = [ Qx[n]].
+               γ                  w[n] ∑ 0 ∥w[n]∥ 2                             √Ru[n]
+
+This is a simple but important idea, and understanding it is the key to understanding
+the language around robust control. In particular the H 2 norm of a system (from
+input w to output z) is the energy of the impulse response; when z is chosen to
+represent the quadratic regulator cost as above, it corresponds to the expected LQR
+cost. The H ∞ norm of a system (from w to z) is the largest singular value of the
+transfer function; it corresponds to the L 2 gain.
+
+Dissipation inequalities
+One of the mechanisms for certifying an L 2 gain for a system comes from a
+generalization of Lyapunov analysis to consider the contributions of system inputs
+via the so-called "dissipation inequalities". Dissipation inequalities are a general
+tool, and L 2 -gain analysis is only one application of them; for a broader treatment
+see [7] or [8, Ch. 2].
+
+Informally, the idea is to generalize the Lyapunov conditions, V (x) ≻ 0, V˙ (x) ⪯ 0, into
+the more general form
+
+                                  V (x) ≻ 0,       V˙ (x) ⪯ s(x, w),
+
+where w is the input of interest in this setting, and s() is a scalar quantity
+representing a "supply rate". Once a system has input, the value of V may go up or it
+may go down, but if we can bound the way that it goes up by a simple function of the
+input, then we may still be able to provide input-to-state or input-output bounds for
+the system. Integrating both sides of the derivative condition with respect to time
+yields:
+                                                                                T
+                          ∀x(0),          V (x(T )) ≤ V (x(0)) + ∫                  s(x(t), w(t))dt.
+                                                                            0
+
+To obtain a bound on the L 2 gain between input w(t) and output z(t), the supply rate
+of interest is
+
+                                             s(x, w) = γ 2 ∥w∥ 2 − ∥z∥ 2 ,
+
+which yields
+                                                                    T                                  T
+               ∀x(0),          V (x(T )) ≤ V (x(0)) + ∫                 γ 2 ∥w(t)∥ 2 dt − ∫                ∥z(t)∥ 2 dt.
+                                                                0                                  0
+
+Now, since this must hold for all x(0), it holds for x(0) = 0. Furthermore, we know
+V (x(T )) is non-negative, so we also have
+                                                       T                                 T
+                           0 ≤ V (x(T )) ≤ ∫               γ 2 ∥w(t)∥ 2 dt − ∫               ∥z(t)∥ 2 dt.
+                                                   0                                 0
+
+Therefore, if we can find a V that satisfied the dissipation inequality for this storage
+function, we have certified the γ is an L 2 gain for the system:
+                                                   T
+                                                 ∫ 0 ∥z(t)∥ 2 dt
+                                                   T
+                                                                         ≤ γ 2.
+                                                 ∫ 0 ∥w(t)∥ 2 dt
+
+Small-gain theorem
+Coming soon...
+
+Model uncertainty as a special case.
+
+14.4.4 Robust LQR as H ∞
+
+Let's consider a robust variant of the LQR problem:
+                                       ∞
+                    min max ∑ x T [n]Qx[n] + u T [n]Ru[n] − γ 2 w T [n]w[n],
+                        u[⋅]   w[⋅]
+                                      n=0
+                                      x[n + 1] = Ax[n] + Bu[n] + B w w[n],
+                                           Q = Q T ⪰ 0, R = R T ≻ 0.
+
+The reason for this choice of cost function will become clear in the derivation, but
+the intuition is that we want to reward the controller for having a small response to
+large w[⋅]. Note that unlike the stochastic LQR formulation, here we do not specify
+the distribution over w[n], and in fact we don't even restrict it to a bounded set. All
+we know is that at each time step, an omniscient adversary is allowed to choose the
+w[n] that tries to maximize this objective.
+
+In fact, since we don't need to specify a continuous-time random process and the
+continuous-time derivation is both cleaner and by now, I think, more familiar, let's do
+this one in continuous time.
+                                      ∞
+                 min max ∫                dt [x T (t)Qx(t) + u T (t)Ru(t) − γ 2 w T (t)w(t)],
+                 u[⋅]     w[⋅]    n=0
+                                          ẋ(t) = Ax(t) + Bu(t) + B w w(t),
+                                              Q = Q T ⪰ 0, R = R T ≻ 0.
+
+We will once again guess a quadratic cost-to-go function:
+                                   J(x) = x T Sx,     S = S T ≻ 0.
+
+The dynamic programming recursion still holds for this problem , resulting in the
+Bellman equation:
+
+                                                                  ∂J ∗
+         ∀x,   0 = min max [x T Qx + u T Ru − γ 2 w T w +              [Ax + Bu + B w w]].
+                     u     w                                      ∂x
+
+Since the inside is a concave quadratic form over w, we can solve for the adversary
+by finding the maximum:
+
+                                    ∂
+                                      = −2γ 2 w T + 2x T SB w ,
+                                   ∂w
+                                              1
+                                       w ∗ = 2 B Tw Sx.
+                                             γ
+
+This is the disturbance input that can cause the largest cost; the optimal play for the
+adversary. Now we can solve the remainder as we did with the original LQR problem:
+
+                                        ∂
+                                          = 2u T R + 2x T SB,
+                                       ∂u
+                                    u ∗ = −R −1 B T Sx = −Kx.
+
+Substituting this back into the Bellman equation gives:
+
+                    0 = Q + S [γ −2 B w B Tw − BR −1 B T ]S + S T A + A T S,
+
+which is the original LQR Riccati equation with one additional term involving γ. And
+like the original LQR Riccati equation, we must ask whether it has a positive-definite
+solution for S. It turns out that if the system is stabilizable and γ large enough, then
+it does have a PD solution. However, as we reduce γ towards zero, there will be
+some threshold γ beneath which this Riccati equation does not have a PD solution.
+Intuitively, if γ is too small, then the adversary is rewarded for injecting disturbances
+that are so large as to break the convergence.
+
+Here is the fascinating thing: the γ in this robust LQR cost function can be
+interpreted as an L 2 gain for the system. Recall that when we were making
+connections between the Bellman equation and Lyapunov equations, we observed
+that the Bellman equation can be written as ∀x, J˙∗ (x) ≤ −ℓ(x, u)? Here this yields:
+
+                  ∀x,    J˙∗ (x) ≤ γ 2 w T (t)w(t) − x T (t)Qx(t) − u T (t)Ru(t).
+
+This means that the cost-to-go is a valid dissipation inequality for the supply rate
+
+that provides an L 2 gain for the performance output z = [ Qx]. Moreover, we can
+                                                             √
+                                                             √Ru
+find the minimal L 2 gain by finding the minimal γ > 0 for which the Riccati equation
+has a positive-definite solution. And given the properties of the Riccati equation, this
+can be done with a line search in γ.
+
+Because the L 2 gain is the H ∞ -norm of the system, this recipe of searching for the
+smallest γ and taking the Riccati solution is an instance of H ∞ control design.
+
+
+14.4.5 Linear Exponential-Quadratic Gaussian (LEQG)
+
+[9] observed that it is also straight-forward to minimize the objective:
+                         ∞
+                               T         T                    ∞   T          T
+               J = E [∏ e x [n]Qx[n] e u [n]Ru[n] ] = E [e ∑n=0 x [n]Qx[n]+u [n]Ru[n] ],
+                         n=0
+
+with Q = Q T ≥ 0, R = R T > 0, by observing that the cost is monotonically related
+to log J , and therefore has the same minima (this same trick forms the basis for
+"geometric programming" [10]). This is known as the "Linear Exponential-Quadratic
+Gaussian" (LEG or LEQG), and for the deterministic version of the problem (no
+process nor measurement noise) the solution is identical to the LQR problem; it adds
+no new modeling power. But with noise, the LEQG optimal controllers are different
+from the LQG controllers; they depend explicitly on the covariance of the noise.
+
+[11] provides an extensive treatment of this framework; nearly all of the analysis
+from LQR/LQG (including Riccati equations, Hamiltonian formulations, etc) have
+analogs for their versions with exponential cost, and he argues that LQG and H-
+infinity control can (should?) be understood as special cases of this approach.
+
+
+14.4.6 Adaptive control
+
+The standard criticism of H 2 optimal control is that minimizing the expected value
+does not allow any guarantees on performance. The standard criticism of H ∞ optimal
+control is that it concerns itself with the worst case, and may therefore be
+conservative, especially because distributions over possible disturbances chosen a
+priori may be unnecessarily conservative. One might hope that we could get some
+of this performance back if we are able to update our models of uncertainty online,
+adapting to the statistics of the disturbances we actually receive. This is one of the
+goals of adaptive control.
+
+One of the fundamental problems in online adaptive control is the trade-off between
+exploration and exploitation. Some inputs might drive the system to build more
+accurate models of the dynamics / uncertainty quickly, which could lead to better
+performance. But how can we formalize this trade-off?
+
+There has been some nice progress on this challenge in machine learning in the
+setting of (contextual) multi-armed bandit problems. For our purposes, you can
+think of bandits as a limiting case of an optimal control problem where there are
+no dynamics (the effects of one control action do not effect the results of the
+next control action). In this simpler setting, the online optimization community
+has developed exploration-exploitation strategies based on the notion of minimizing
+regret -- typically the accumulated difference in the performance achieved by my
+online algorithm vs the performance that would have been achieved if I had been
+privy to the data from my experiments before I started. This has led to methods
+that make use of concepts like upper-confidence bound (UCB) and more recently
+bounds using a least-squares squares confidence bound [12] to provide bounds on
+the regret.
+
+In the last few years, we've see these results translated into the setting of linear
+optimal control...
+
+
+14.4.7 Structured uncertainty
+
+14.4.8 Linear parameter-varying (LPV) control
+
+14.5 TRAJECTORY OPTIMIZATION
+
+14.5.1 Monte-carlo trajectory optimization
+
+14.5.2 Iterative H 2 /iLQG
+
+14.5.3 Finite-time (reachability) analysis
+
+Coming soon...
+14.5.4 Robust MPC
+
+14.6 NONLINEAR ANALYSIS AND CONTROL
+
+14.7 DOMAIN RANDOMIZATION
+
+14.8 EXTENSIONS
+
+14.8.1 Alternative risk/robustness metrics
+
+REFERENCES
+   1. Kemin Zhou and John C. Doyle, "Essentials of Robust Control", Prentice Hall
+      , 1997.
+
+   2. I. R. Petersen and V. A. Ugrinovskii and A. V. Savkin, "Robust Control Design
+      using H-infinity Methods", Springer-Verlag , 2000.
+
+   3. Anirudha Majumdar and Marco Pavone, "How should a robot assess risk?
+      towards an axiomatic theory of risk in robotics", Robotics Research , pp.
+      75--84, 2020.
+
+   4. Guy Scher and Sadra Sadraddini and Russ Tedrake and Hadas Kress-
+      Gazit, "Elliptical Slice Sampling for Probabilistic Verification of Stochastic
+      Systems with Signal Temporal Logic Specifications", To appear in the
+      Proceedings of Hybrid Systems: Computation and Control (HSCC) , 2022.
+      [ link ]
+
+   5. Jacob Steinhardt and Russ Tedrake, "Finite-time Regional Verification of
+      Stochastic Nonlinear Systems", International Journal of Robotics Research,
+      vol. 31, no. 7, pp. 901-923, June, 2012. [ link ]
+
+   6. Joseph Moore, "Robust Post-Stall Perching with a Fixed-Wing UAV", PhD
+      thesis, Massachusetts Institute of Technology, September, 2014. [ link ]
+
+   7. Christian Ebenbauer and Tobias Raff and Frank Allgower, "Dissipation
+      inequalities in systems theory: An introduction and recent results", Invited
+      Lectures of the International Congress on Industrial and Applied
+      Mathematics 2007 , pp. 23-42, 2009.
+
+   8. Carsten Scherer and Siep Weiland, "Linear {Matrix} {Inequalities} in
+      {Control}", Online Draft , pp. 293, 2015.
+
+   9. D. Jacobson, "Optimal stochastic linear systems with exponential
+      performance criteria and their relation to deterministic differential games",
+      IEEE Transactions on Automatic Control, vol. 18, no. 2, pp. 124--131, apr,
+      1973.
+
+  10. S. Boyd and S.-J. Kim and L. Vandenberghe and A. Hassibi, "A Tutorial on
+      Geometric Programming", Optimization and Engineering, vol. 8, no. 1, pp.
+      67-127, 2007.
+
+  11. Peter Whittle, "Risk-sensitive optimal control", Wiley New York , vol. 20,
+      1990.
+
+  12. Dylan Foster and Alexander Rakhlin, "Beyond {UCB}: Optimal and Efficient
+      Contextual Bandits with Regression Oracles", Proceedings of the 37th
+      International Conference on Machine Learning , vol. 119, pp. 3199--3210,
+        13--18 Jul, 2020.
+
+   13. Sergey Levine and Chelsea Finn and Trevor Darrell and Pieter Abbeel,
+       "End-to-end training of deep visuomotor policies", The Journal of Machine
+       Learning Research, vol. 17, no. 1, pp. 1334--1373, 2016.
+
+   14. D.Q. Mayne and M.M. Seron and SV Rakovic, "Robust model predictive
+       control of constrained linear systems with bounded disturbances",
+       Automatica, vol. 41, no. 2, pp. 219--224, 2005.
+
+   15. Sadra Sadraddini and Russ Tedrake, "Linear Encodings for Polytope
+       Containment Problems", Proceedings of the 2019 IEEE 58th Conference on
+       Decision and Control (CDC) , pp. 8, 2019. [ link ]
+
+
+Previous Chapter               Table of contents                  Next Chapter
+Accessibility                                             © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for          Walking,       Running,         Swimming,        Flying,   and
+Manipulation
+
+Russ Tedrake
+
+                                                    © Russ Tedrake, 2024
+                                                 Last modified 2024-3-24.
+              How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                   Table of contents                      Next Chapter
+
+
+

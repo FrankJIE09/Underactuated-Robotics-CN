@@ -1,0 +1,646 @@
+CHAPTER 20
+Model-Free Policy Search
+Reinforcement learning (RL) is a collection of algorithms for solving the same
+optimal control problem that we've focused on through the text, but the real gems
+from the RL literature are the algorithms for (almost) black-box optimization of
+stochastic optimal control problems. The idea of an algorithm that only has a "black-
+box" interface to the optimization problem means that it can obtain (potentially
+noisy) samples of the optimal cost via trial and error, but does not have access to the
+underlying model, and does not have direct access to complete gradient information.
+
+This is a hard problem! In general we cannot expect RL algorithms to optimize
+as quickly as more structured optimization, and we can typically only guarantee
+convergence to a local optima at best. But the framework is extremely general, so it
+can be applied to problems that are inaccessible to any of the other algorithms we've
+examined so far. My favorite examples for reinforcement learning are control in
+complex fluid dynamics (e.g. [1]). These systems are often very difficult to model, or
+the model is so high-dimensional and complicated so that it's prohibitive for control
+design. In these problems, it might actually be faster to optimize via trial-and-error
+in physical experiments.
+
+In this chapter we will examine one particular style of reinforcement learning that
+attempts to find good controllers by explicitly parameterizing a family of policies
+(e.g. via a parameter vector α), then searching directly for the parameters that
+optimize the long-term cost. For a stochastic optimal control problem with our
+favorite additive form of the objective, this might look like:
+                                          N
+                                min E [∑ ℓ(x[n], u[n])]                             (1)
+                                 α
+                                         n=0
+
+where the random variables are drawn from probability densities
+
+                                      x[0] ∼ p 0 (x),
+                            x[n] ∼ p(x[n]|x[n − 1], u[n − 1]),
+                                  u[n] ∼ p α (u[n]|x[n]).
+
+The last equation is a probabilistic representation of the control policy -- on each
+time-step actions u are drawn from a distribution that is conditioned on the current
+state, x.
+Of course, the controls community has investigated ideas like this, too, for instance
+under the umbrellas of extremum-seeking control and iterative learning control. I'll
+try to make connections whenever possible.
+
+
+20.1 POLICY GRADIENT METHODS
+One of the standard approaches to policy search in RL is to estimate the gradient
+of the expected long-term cost with respect to the policy parameters by evaluating
+some number of sample trajectories, then performing (stochastic) gradient descent.
+Many of these so-called "policy gradient" algorithms leverage a derivation called
+the likelihood ratio method that was perhaps first described in [2] then popularized
+in the the REINFORCE algorithm [3]. It is based on what looks like a trick with
+logarithms to estimate the gradient; I feel like this trick is often presented with an
+air of mystery about it. Let's try to make sure we understand it.
+
+
+20.1.1 The Likelihood Ratio Method (aka REINFORCE)
+
+Let's start with a simpler optimization over a stochastic function:
+
+                                 min E [g(x)] with x ∼ p α (x)
+                                   α
+
+I hope the notation is clear? x is a random vector, drawn from the distribution p α (x),
+with the subscript indicating that the distribution depends on the parameter vector
+α. What is the gradient of this function? The REINFORCE derivation is
+                           ∂             ∂
+                             E [g(x)] =    ∫ dx g(x)p α (x)
+                          ∂α            ∂α
+                                                   ∂
+                                      = ∫ dx g(x)     p α (x)
+                                                  ∂α
+                                                           ∂
+                                      = ∫ dx g(x)p α (x)      log p α (x)
+                                                         ∂α
+                                                ∂
+                                      =E [g(x)    log p α (x)].
+                                               ∂α
+
+To achieve this, we used the derivative of the logarithm:
+
+                                           y = log u
+                                          ∂y    1 ∂u
+                                             =
+                                          ∂u    u ∂x
+to write
+
+                                 ∂                    ∂
+                                   p α (x) = p α (x)    log p α (x).
+                                ∂α                   ∂α
+This suggests a simple Monte Carlo algorithm for estimating the policy gradient:
+draw N random samples x i then estimate the gradient as
+
+                            ∂            1            ∂
+                              E [g(x)] ≈   ∑ g(x i )    log p α (x i ).
+                           ∂α            N i         ∂α
+
+This trick is even more potent in the optimal control case. For a finite-horizon
+problem we have
+                  N                                N
+            ∂                                                       ∂
+              E [∑ ℓ(x[n], u[n])] = ∫ dx[⋅]du[⋅] [∑ ℓ(x[n], u[n])]    p α (x[⋅], u[⋅])
+           ∂α    n=0                              n=0
+                                                                   ∂α
+                                             N
+                                                                  ∂
+                                    =E [(∑ ℓ(x[n], u[n]))           log p α (x[⋅], u[⋅])],
+                                            n=0
+                                                                 ∂α
+where x[⋅] is shorthand for the entire trajectory x[0], . . . , x[N], and
+
+                                       N                                         N
+          p α (x[⋅], u[⋅]) = p 0 (x[0]) (∏ p (x[k] x[k − 1], u[k − 1])) (∏ p α (u[k] x[k])).
+                                      k=1                                       k=0
+
+Taking the log we have
+                                           N                                          N
+    log p α (x[⋅], u[⋅]) = log p 0 (x[0]) + ∑ log p(x[k] x[k − 1], u[k − 1]) + ∑ log p α (u[k] x[k]).
+                                        k=1                                           k=0
+
+Only the last terms depend on α, which yields
+               N                      N                 N
+         ∂                                                  ∂
+           E [∑ ℓ(x[n], u[n])] = E [(∑ ℓ(x[n], u[n])) (∑      log p α (u[k] x[k]))]
+        ∂α    n=0                    n=0               k=0
+                                                           ∂α
+                                               N                       n
+                                                                           ∂
+                                    = E [∑ (ℓ(x[n], u[n]) ∑                  log p α (u[k] x[k]))],
+                                            n=0                       k=0
+                                                                          ∂α
+
+where the last step uses the fact that E [ℓ(x[n], u[n]) ∂α
+                                                         ∂
+                                                           log p α (u[k] x[k])] = 0 for all k > n
+.
+
+
+
+
+                                                    ∣
+This update should surprise you. It says that I can find the gradient of the long-term
+cost by taking only the gradient of the policy... but not the gradient of the plant, nor
+the cost! The intuition is that one can obtain the gradient by evaluating the policy
+along a number of (random) trajectory roll-outs of the closed-loop system, evaluating
+the cost on each, then increasing the probability in the policy of taking the actions
+correlated with lower long-term costs.
+
+This derivation is often presented as the policy gradient derivation. The identity is
+certainly correct, but I'd prefer that you think of this as just one way to obtain the
+policy gradient. It's a particularly clever one in that it uses exactly the information
+that we have available in reinforcement learning -- we have access to the
+instantaneous costs, ℓ(x[n], u[n]), and to the policy -- so are allowed to take gradients
+of the policy -- but does not require any understanding whatsoever of the plant
+model. Although it's clever, it is not particularly efficient -- the Monte Carlo
+approximations of the expected value have a high variance, so many samples are
+required for an accurate estimate. Other derivations are possible, some even
+simpler, and others that do make use of the plant gradients if you have access to
+them, and these will perform differently in the finite-sample approximations.
+
+For the remainder of this section, I'd like to dig in and try to understand the nature
+of the stochastic update a little better, to help you understand what I mean.
+
+
+20.1.2 Sample efficiency
+
+Let's take a step back and think more generally about how one can use gradient
+descent in black-box (unconstrained) optimization. Imagine you have a simple
+optimization problem:
+
+
+
+and you can directly evaluate g(), but not
+descent?
+                                                   min g(α),
+                                                    α
+
+
+                                                               ∂α .
+                                                               ∂g
+                                                                      How can you perform gradient
+
+
+A standard technique for estimating the gradients, in lieu of analytical gradient
+information, is the method of finite differences[4]. The finite differences approach to
+estimating the gradient involves making the same small perturbation, ϵ to the input
+parameters in every dimension independently, and using:
+                                ∂g     g(α + ϵ i ) − g(α)
+                                     ≈                    ,
+                                ∂α i           ϵ
+
+where ϵ i is the column vector with ϵ in the ith row, and zeros everywhere else.
+Finite difference methods can be computationally very expensive, requiring n + 1
+evaluations of the function for every gradient step, where n is the length of the input
+vector.
+
+What if each function evaluation is expensive? Perhaps it means picking up a
+physical robot and running it for 10 seconds for each evaluation of g(). Suddenly
+there is a premium on trying to optimize the cost function with the fewest number
+of evaluations on g(). This is the name of the game in reinforcement learning -- it's
+often called RL's sample complexity. Can we perform gradient descent using less
+evaluations?
+
+
+20.1.3 Stochastic Gradient Descent
+
+This leads us to the question of doing approximate gradient descent, or "stochastic"
+gradient descent. Thinking of the cost landscape as a Lyapunov function†, then any         †
+                                                                                             the Lyapunov functio
+update that moves downhill on each step will eventually reach the optimal. More            V (α) = g(α) − g(α ∗ ) is
+generally, any update that moves downhill on average will eventually reach a               commonly used in
+minimum... and sometimes "stochastic" gradient descent updates that occassionally          convergence/stability
+go uphill but go downhill on average can even have desirable properties like               analysis of optimizatio
+bouncing out of small local minima. The figure below gives some graphical intuition;       algorithms.
+for a formal treatment of stochastic gradient methods, see e.g. [5].
+
+
+
+
+       Figure 20.1 - Stochastic gradient descent of a quadratic cost function .
+
+
+20.1.4 The Weight Pertubation Algorithm
+
+Instead of sampling each dimension independently, consider making a single small
+random change, β, to the parameter vector, α. Now consider the update of the form:
+
+                              Δα = −η[g(α + β) − g(α)]β.
+
+The intuition here is that if g(α + β) < g(α), then β was a good change and we'll move
+in the direction of β. If the cost increased, then we'll move in the opposite direction.
+Assuming the function is smooth and β is small, then we will always move downhill
+on the Lyapunov function.
+Even more interesting, on average, the update is actually in the direction of the true
+gradient. To see this, again we can assume the function is locally smooth and β is
+small to write the Taylor expansion:
+
+                                                        ∂g
+                                  g(α + β) ≈ g(α) +        β.
+                                                        ∂α
+Now we have
+
+                                         ∂g              ∂g T
+                              Δα ≈ − η [    β]β = −ηββ T
+                                         ∂α              ∂α
+                                                    T
+                                                 ∂g
+                           E [Δα] ≈ − ηE [ββ T ]
+                                                 ∂α
+If we select each element of β independently from a distribution with zero mean and
+variance σ 2β , or E [β i ] = 0, E [β i β j ] = σ 2β δ ij , then we have
+
+                                                      ∂g T
+                                   E [Δα] ≈ −ησ 2β         .
+                                                      ∂α
+Note that the distribution p α (x) need not be Gaussian, but it is the variance of the
+distribution which determines the scaling on the gradient.
+
+
+20.1.5 Weight Perturbation with an Estimated Baseline
+
+The weight perturbation update above requires us to evaluate the function g twice
+for every update of the parameters. This is low compared to the method of finite
+differences, but let us see if we can do better. What if, instead of evaluating the
+function twice per update [g(α + β) and g(α)], we replace the evaluation of g(α) with
+an estimator, b = g^(α), obtained from previous trials? In other words, consider an
+update of the form:
+                                          η
+                                Δα = −         [g(α + β) − b]β                       (2)
+                                          σ 2β
+
+The estimator can take any of a number of forms, but perhaps the simplest is based
+on the update (after the nth trial):
+
+                    b[n + 1] = γg[n] + (1 − γ)b[n],    b[0] = 0, 0 ≤ γ ≤ 1,
+
+where γ parameterizes the moving average. Let's compute the expected value of the
+update, using the same Taylor expansion that we used above:
+
+                                  η             ∂g
+                     E[Δα] = −     2
+                                     E [[g(α) +    β − b]β]
+                                  σβ            ∂α
+                                                                          T
+                                  η                      η          T ∂g
+                            =−         E [[g(α) − b]β] −      E [ββ  ]
+                                  σ 2β                   σ 2β          ∂α
+                                   ∂g T
+                            =−η
+                                   ∂α
+In other words, the baseline does not effect our basic result - that the expected
+update is in the direction of the gradient. Note that this computation works for any
+baseline estimator which is uncorrelated with β, as it should be if the estimator is a
+function of the performance in previous trials.
+
+Although using an estimated baseline doesn't effect the average update, it can have
+a dramatic effect on the performance of the algorithm. As we will see in a later
+section, if the evaluation of g is stochastic, then the update with a baseline estimator
+can actually outperform an update using straight function evaluations.
+
+Let's take the extreme case of b = 0. This seems like a very bad idea... on each step
+we will move in the direction of every random perturbation, but we will move more
+or less in that direction based on the evaluated cost. In average, we will still move
+in the direction of the true gradient, but only because we will eventually move more
+downhill than we move uphill. It feels very naive.
+
+
+20.1.6 REINFORCE w/ additive Gaussian noise
+
+Now let's consider the simple form of the REINFORCE update:
+
+                            ∂                     ∂
+                              E [g(x)] = E [g(x)    log p α (x)].
+                           ∂α                    ∂α
+
+It turns out that weight perturbation is a REINFORCE algorithm. To see this, take
+x = α + β, β ∈ N(0, σ 2 ), to have
+
+                                              1         −(x−α) T (x−α)
+                               p α (x) =              e     2σ 2
+                                           (2πσ 2 ) N
+                           −(x − α) T (x − α)
+             log p α (x) =                     + terms that don't depend on α
+                                 2σ 2
+                             ∂                1                      1
+                               log p α (x) = 2 (α − x) T = 2 β T .
+                            ∂α               σ                      σ
+If we use only a single trial for each Monte-Carlo evaluation, then the REINFORCE
+update is
+                                           η
+                                  Δα = −      g(α + β)β,
+                                           σ2
+which is precisely the weight perturbation update (the crazy version with b = 0
+ discussed above). Although it will move in the direction of the gradient on average,
+it can be highly inefficient. In practice, people use many more than one sample to
+estimate the poilicy gradient.
+
+
+20.1.7 Summary
+
+The policy gradient "trick" from REINFORCE using log probabilities provides one
+means of estimating the true policy gradient. It is not the only way to obtain the
+policy gradient... in fact the trivial weight-perturbation update obtains the same
+gradient for the case of a policy with a mean linear in α and a fixed diagonal
+covariance. It's cleverness lies in the fact that it makes use of the information we do
+have (instantaneous cost values and the gradients of the policy), and that it provides
+an unbiased estimate of the gradient (note that taking the gradients of a model that
+is only slightly wrong might not have this virtue). But its inefficiency comes from
+having a potentially very high variance. Variance reduction for policy gradient, often
+through baseline estimation, continues to be an active area of research.
+
+
+20.2 SAMPLE PERFORMANCE VIA THE SIGNAL-TO-NOISE
+RATIO.
+
+20.2.1 Performance of Weight Perturbation
+
+The simplicity of the REINFORCE / weight perturbation updates makes it tempting
+to apply them to problems of arbitrary complexity. But a major concern for the
+algorithm is its performance - although we have shown that the update is in the
+direction of the true gradient on average, it may still require a prohibitive number
+of computations to obtain a local minima.
+
+In this section, we will investigate the performance of the weight perturbation
+algorithm by investigating its signal-to-noise ratio (SNR). This idea was explored in
+[1] -- my goal is just to give you a taste here. The SNR is the ratio of the power in the
+signal (here desired update in the direction of the true gradient) and the power in
+                                                                                                                          †
+the noise (the remaining component of the update, so that Δα = −η ∂α + noise)†                                              SNR could
+                                                                                                        ∂g T
+
+                                                                                                                          alternatively be define
+                                                             ∂g T
+                                                                        2                                                 as the ratio of the
+                                                        −η ∂α                                                             power of the compone
+                                     SNR =                                        2
+                                                                                          .                               of the update in the
+                                                                                                                          direction of the signal
+                                                            ∂g T
+                                                 E [ Δα + η ∂α                        ]
+                                                                                                                          and the component
+                                                                                                                          orthogonal to the sign
+In the special case of the unbiased update, the equation reduces to:
+                                                                                                                          (does not penalize the
+                                                    E[Δα] T E [Δα]                                                        magnitudes of the
+                             SNR =                                                            .                           updates):
+                                      E [(Δα) T (Δα)] − E[Δα] T E [Δα]
+                                                                                                                                    E[a 2 ]
+For the weight perturbation update we have:                                                                                                       ,
+                                                                                                                               E [|Δα − av| 2 ]
+                                                    ∂g ∂g T       N
+                                                                     ∂g 2
+                         E[Δα] T E [Δα] = η 2               = η2 ∑ (      ) ,                                                          ∂g T
+                                                    ∂α ∂α        i=1
+                                                                     ∂α i                                                 where v =    ∂α
+                                                                                                                                       ∂g T
+                                                                                                                                              ,
+                                                                                                                                       ∂α
+
+                                                η2                                                                        a = Δα ⋅ v. This form i
+                       E [(Δα) T (Δα)] =             E [[g(α + β) − g(α)] 2 β T β]                                        probably a better
+                                                σ 4β
+                                                                                                                          definition, but is more
+                                                η2        ∂g 2 T                                                          difficult to work with.
+
+
+
+
+                      ∣⎪   ⎧0
+       E [β i β j β 2k ] = ⎨σ 4
+                           ⎩ β
+                                    i≠j
+                                    i=j≠k
+                                          ≈
+
+
+                                          =
+
+
+                                          =
+
+
+                                          =
+
+
+
+
+                            μ 4 (β) i = j = k
+
+
+
+
+where μ n (z) is the nth central moment of z:
+
+
+
+Putting it all together, we have:
+
+
+
+
+ Example 20.1 (Signal-to-noise
+ Gaussian noise)
+                                                σ 4β
+                                                η2
+                                                σ 4β
+                                                η2
+                                                σ 4β
+                                                η2
+                                                  4
+                                                    ∑
+                                                     E [[
+
+
+                                                     E [(∑
+
+
+                                                     E [∑
+                                                        i
+
+
+
+                                                σ β i,j,k
+                                                         i
+
+
+
+
+                                          =η 2 (N − 1) ∑ (
+                                                          ∂α
+                                                           ∂g
+                                                           ∂α
+                                                          ∂g
+                                                          ∂α
+
+
+                                                          ∂α
+                                                             β] β β]
+
+
+
+
+                                                             i
+                                                              i
+
+
+
+
+                                                          ∂g ∂g
+                                                                β i ) (∑
+
+
+                                                               βi ∑
+                                                                  j
+
+
+
+                                                             i ∂α j
+
+
+
+
+                                                                 i
+
+
+
+
+                                       μ n (z) = E [(z − E [z]) n ].
+
+
+
+                                       SNR =
+                                                    N −2+
+                                                             1
+                                                                    ∂g
+                                                                    ∂α
+                                                                       j
+
+
+
+                                                                       j
+                                                                         ∂g
+                                                                         ∂α j
+                                                                              β j ) (∑ β 2k )]
+
+
+                                                                         β j ∑ β 2k ]
+                                                                             k
+
+                                                                    E [β i β j β 2k ]
+                                                                                     k
+
+
+
+
+                                                                            ∂g 2 η 2 μ 4 (z)
+                                                                            ∂α i
+
+
+
+
+                                                                     μ 4 (β i )
+                                                                        σ 4β
+                                                                                 ) +
+
+
+
+
+                                                                                  .
+                                                                                     σβ4
+
+
+
+
+                                                                                      ratio
+                                                                                             ∑(
+                                                                                             i
+                                                                                                ∂g 2
+                                                                                                ∂α i
+
+
+
+
+ For β i drawn from a Gaussian distribution, we have μ 1 = 0, μ 2 = σ 2β , μ 3 = 0, μ 4 = 3σ 4β ,
+ simplifying the above expression to:
+
+                                            SNR =
+                                                            1
+                                                          N +1
+                                                               .
+                                                                                                  for
+                                                                                                     )
+
+
+
+
+                                                                                                               additive
+ Example 20.2                  (Signal-to-noise                ratio       for        additive
+ uniform noise)
+ For β i drawn from a uniform distribution over [-a,a],                                 we   have
+ μ 1 = 0, μ 2 = a3 = σ 2β , μ 3 = 0, μ 4 = a5 = 95 σ 4β , simplifying the above to:
+                  2                          4
+
+
+
+
+                                                    1
+                                         SNR =            .
+                                                 N − 15
+
+
+Performance calculations using the SNR can be used to design the parameters of
+the algorithm in practice. For example, based on these results it is apparent that
+noise added through a uniform distribution yields better gradient estimates than the
+Gaussian noise case for very small N , but that these differences are neglibile for
+large N .
+
+Similar calculations can yield insight into picking the size of the additive noise
+(scaled by σ β ). The calculations in this section seem to imply that larger σ β can only
+reduce the variance, overcoming errors or noise in the baseline estimator, b; this is a
+                                                                               ~
+short-coming of our first-order Taylor expansion. If the cost function is not linear in
+the parameters, then an examination of higher-order terms reveals that large σ β can
+increase the SNR. The derivation with a second-order Taylor expansion is left for an
+exercise.
+
+
+REFERENCES
+     1. John W. Roberts, "Motor Learning on a Heaving Plate via Improved-{SNR}
+        Algorithms", , February, 2009. [ link ]
+
+     2. Peter W. Glynn, "Likelihood ratio gradient estimation for stochastic
+        systems", Communications of the ACM, vol. 33, no. 10, pp. 75--84, oct,
+        1990.
+
+     3. R.J. Williams, "Simple statistical gradient-following algorithms for
+        connectionist reinforcement learning", Machine Learning, vol. 8, pp.
+        229-256, 1992.
+
+     4. William H. Press and Saul A. Teukolsky and William T. Vetterling and Brian
+        P. Flannery, "Numerical Recipes in C: The Art of Scientific Computing",
+        Cambridge University Press , 1992.
+
+     5. Dimitri P Bertsekas, "Nonlinear programming", Athena scientific Belmont ,
+        1999.
+
+
+Previous Chapter                       Table of contents                              Next Chapter
+Accessibility                                                           © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for          Walking,      Running,         Swimming,       Flying,     and
+Manipulation
+
+Russ Tedrake
+
+                                                    © Russ Tedrake, 2024
+                                                 Last modified 2024-3-24.
+              How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                   Table of contents                     Next Chapter
+
+
+

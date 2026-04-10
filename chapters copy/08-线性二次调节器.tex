@@ -1,0 +1,633 @@
+\documentclass[UTF8,a4paper]{ctexart}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+
+\geometry{left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm}
+
+\theoremstyle{definition}
+\newtheorem{example}{示例}[section]
+\newtheorem{exercise}{练习}[section]
+
+\title{第八章\quad 线性二次调节器}
+\author{译自 Russ Tedrake《Underactuated Robotics》}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+虽然在一般情况下求解连续系统的动态规划问题非常困难，但有一些非常重要的特殊情况，其解非常容易获得。其中大多数涉及线性动力学和凸（例如正二次）代价的变体。最简单的情况，称为线性二次调节器（LQR），被表述为将时不变线性系统稳定到原点。
+
+线性二次调节器可能是迄今为止最优控制理论中最重要和最有影响力的结果。在本章中，我们将推导基本算法和各种有用的扩展。
+
+\section{基本推导}
+
+考虑状态空间形式的线性时不变系统，
+\[
+\dot{x} = Ax + Bu,
+\]
+具有无限时域代价函数
+\[
+J = \int_0^{\infty} [x^T Qx + u^T Ru]dt, \quad Q = Q^T \succeq 0, \quad R = R^T \succ 0.
+\]
+
+我们的目标是找到满足HJB的最优代价函数$J^*(x)$：
+\[
+\forall x, \quad 0 = \min_u \left[x^T Qx + u^T Ru + \frac{\partial J^*}{\partial x}(Ax + Bu)\right].
+\]
+
+这里有一个重要的步骤——众所周知，对于这个问题，最优代价函数是二次的。这很容易验证。让我们选择形式：
+\[
+J^*(x) = x^T Sx, \quad S = S^T \succeq 0.
+\]
+
+这个函数的梯度是
+\[
+\frac{\partial J^*}{\partial x} = 2x^T S.
+\]
+
+由于我们已经通过构造保证了min内的项是二次且凸的（因为$R \succ 0$），我们可以通过找到这些项梯度消失的地方来显式地取最小值：
+\[
+\frac{\partial}{\partial u} = 2u^T R + 2x^T SB = 0.
+\]
+这产生最优策略
+\[
+u^* = \pi^*(x) = -R^{-1}B^T Sx = -Kx.
+\]
+
+将其代回HJB并简化得到
+\[
+0 = x^T [Q - SBR^{-1}B^T S + 2SA]x.
+\]
+
+这里的所有项都是对称的，除了$2SA$，但由于$x^T SAx = x^T A^T Sx$，我们可以写成
+\[
+0 = x^T [Q - SBR^{-1}B^T S + SA + A^T S]x.
+\]
+
+由于这个条件必须对所有$x$成立，考虑矩阵方程就足够了
+\[
+0 = SA + A^T S - SBR^{-1}B^T S + Q.
+\]
+
+这个极其重要的方程是代数Riccati方程的一个版本。注意，它关于$S$是二次的，使其解非平凡，但众所周知，当且仅当系统可控时，该方程有唯一的正定解。此外，有很好的数值方法来找到该解，即使在高维问题中也是如此。最优策略和最优代价函数都可以通过调用$(K, S) = \text{LinearQuadraticRegulator}(A, B, Q, R)$从DRAKE中获得。
+
+如果代价函数的二次形式的出现看起来神秘，考虑线性系统$\dot{x} = (A - BK)x$的解采取形式$x(t) = e^{(A-BK)t}x(0)$，并尝试将其代回积分代价函数。你会看到代价采取形式$J = x^T(0)Sx(0)$。
+
+值得更仔细地检查最优策略的形式。由于值函数代表到达目标的代价，最优动作将以最快的速度沿着这个景观向下移动。事实上，$-Sx$在值函数的最陡下降方向上。然而，并非所有方向都可以在状态空间中实现。$-B^T Sx$精确地代表了最陡下降在动作空间上的投影，是可用控制输入$u$可以实现的最陡下降。最后，由矩阵$R^{-1}$进行的预缩放使下降方向偏斜，以考虑我们在不同控制输入上放置的相对代价权重。注意，虽然这个解释很直接，但我们正在下降的山坡（在值函数$S$中）是一个考虑长期动力学和代价的函数。
+
+\begin{example}[双积分器的LQR]
+现在我们可以使用LQR重现上一章的HJB示例：
+
+\begin{verbatim}
+import numpy as np
+from pydrake.all import LinearQuadraticRegulator
+
+# 定义双积分器的状态空间矩阵
+A = np.array([[0, 1], [0, 0]])
+B = np.array([[0], [1]])
+Q = np.eye(2)
+R = np.eye(1)
+(K, S) = LinearQuadraticRegulator(A, B, Q, R)
+print("K = " + str(K))
+print("S = " + str(S))
+\end{verbatim}
+
+如在手推导示例中一样，我们的数值解返回
+\[
+K = [1, \sqrt{3}], \quad S = \begin{bmatrix} \sqrt{3} & 1 \\ 1 & \sqrt{3} \end{bmatrix}.
+\]
+\end{example}
+
+\subsection{非线性系统的局部稳定}
+
+即使我们的主要兴趣在于非线性动力学，LQR对我们来说也非常相关，因为它可以为非线性系统提供最优控制解的局部近似。给定非线性系统$\dot{x} = f(x, u)$，和一个可稳定的操作点$(x_0, u_0)$，其中$f(x_0, u_0) = 0$。我们可以定义一个相对坐标系
+\[
+\bar{x} = x - x_0, \quad \bar{u} = u - u_0,
+\]
+并观察到
+\[
+\dot{\bar{x}} = \dot{x} = f(x, u),
+\]
+我们可以用一阶泰勒展开近似为
+\[
+\dot{\bar{x}} \approx f(x_0, u_0) + \frac{\partial f(x_0, u_0)}{\partial x}(x - x_0) + \frac{\partial f(x_0, u_0)}{\partial u}(u - u_0) = A\bar{x} + B\bar{u}.
+\]
+
+类似地，我们可以在误差坐标中定义二次代价函数，或者取非线性代价函数在操作点处的（正定）二阶近似（代价函数中的线性和常数项可以通过为$J^*$参数化完整二次形式轻松纳入推导，如下面的线性二次跟踪推导所示）。
+
+得到的控制器采取形式$\bar{u}^* = -K\bar{x}$或
+\[
+u^* = u_0 - K(x - x_0).
+\]
+
+为方便起见，DRAKE允许你在大多数动力学系统（包括由许多子系统组成的框图）上调用$\text{controller} = \text{LinearQuadraticRegulator}(\text{system}, \text{context}, Q, R)$；它将为你执行线性化。
+
+\begin{example}[Acrobot、倒立摆和四旋翼的LQR]
+LQR为我们已经为许多模型系统描述的规范"平衡"问题提供了非常令人满意的解决方案。这里是包含这些示例的笔记本：
+
+我发现非常引人注目的是，相同的推导（和实际上相同的代码）可以稳定如此多样化的系统！
+\end{example}
+
+\section{有限时域表述}
+
+回想一下，有限时域问题的代价是时间依赖的，因此HJB充分性条件需要为$\frac{\partial J^*}{\partial t}$添加额外的项。
+\[
+\forall x, \forall t \in [t_0, t_f], \quad 0 = \min_u \left[\ell(x, u) + \frac{\partial J^*}{\partial x}f(x, u) + \frac{\partial J^*}{\partial t}\right].
+\]
+
+\subsection{有限时域LQR}
+
+考虑由LTI状态空间方程控制的系统
+\[
+\dot{x} = Ax + Bu,
+\]
+和有限时域代价函数，$J = h(x(t_f)) + \int_0^{t_f} \ell(x(t), u(t))dt$，其中
+\[
+h(x) = x^T Q_f x, \quad Q_f = Q_f^T \succeq 0,
+\]
+\[
+\ell(x, u) = x^T Qx + u^T Ru, \quad Q = Q^T \succeq 0, \quad R = R^T \succ 0.
+\]
+
+写出HJB，我们有
+\[
+0 = \min_u \left[x^T Qx + u^T Ru + \frac{\partial J^*}{\partial x}(Ax + Bu) + \frac{\partial J^*}{\partial t}\right].
+\]
+
+由于关于$u$的正定二次形式，我们可以通过将梯度设为零来找到最小值：
+\[
+\frac{\partial}{\partial u} = 2u^T R + \frac{\partial J^*}{\partial x}B = 0,
+\]
+\[
+u^* = \pi^*(x, t) = -\frac{1}{2}R^{-1}B^T \left(\frac{\partial J^*}{\partial x}\right)^T.
+\]
+
+为了继续，我们需要研究代价函数$J^*(x, t)$的特定形式。让我们尝试形式为：
+\[
+J^*(x, t) = x^T S(t)x, \quad S(t) = S^T(t) \succ 0.
+\]
+
+在这种情况下，我们有
+\[
+\frac{\partial J^*}{\partial x} = 2x^T S(t), \quad \frac{\partial J^*}{\partial t} = x^T \dot{S}(t)x,
+\]
+因此
+\[
+u^* = \pi^*(x, t) = -R^{-1}B^T S(t)x,
+\]
+\[
+0 = x^T [Q - S(t)BR^{-1}B^T S(t) + S(t)A + A^T S(t) + \dot{S}(t)]x.
+\]
+
+因此，$S(t)$必须满足条件（称为连续时间微分Riccati方程）：
+\[
+-\dot{S}(t) = S(t)A + A^T S(t) - S(t)BR^{-1}B^T S(t) + Q,
+\]
+和终端条件
+\[
+S(t_f) = Q_f.
+\]
+
+由于我们能够满足HJB并使用最小化策略，我们已经满足了充分性条件，并找到了最优策略和最优代价函数。
+
+注意，前述无限时域LQR描述正是这个方程的稳态解，由$\dot{S}(t) = 0$定义。事实上，对于可控系统，这个方程（反向时间）是稳定的，并且如预期的那样，有限时域解在时域趋于无穷大时收敛到无限时域解。
+
+解$S(t)$将是数值积分的结果。在弱可控系统（如栖息飞机）上，我发现即使是误差控制的积分也可能导致严重的数值伪影，例如失去对称性或正定性。为了获得更稳健的数值解，我们可以改为积分$S$的因式分解，以确保这些属性得到保持。取$S(t) = P(t)P^T(t)$，并再次使用$x^T PP^T x = x^T PP^T x$的事实，我们可以写出Riccati微分方程的"平方根形式"：
+\[
+-\dot{P}(t) = A^T P(t) - \frac{1}{2}S(t)BR^{-1}B^T P(t) + \frac{1}{2}QP^{-T}(t), \quad P(t_f) = Q_f^{\frac{1}{2}}.
+\]
+这种形式确实要求$P(t)$可逆，这反过来要求$Q_f \succ 0$。
+
+\subsection{时变LQR}
+
+即使动力学由以下形式给出，上述推导也成立
+\[
+\dot{x} = A(t)x + B(t)u.
+\]
+
+类似地，代价函数$Q$和$R$也可以是时变的。这是相当令人惊讶的，因为时变线性系统类是一个非常通用的系统类。它基本上不需要关于时间依赖性如何进入的假设，除了也许如果$A$或$B$在时间上是间断的，那么必须使用适当的技术来准确积分微分方程。
+
+\subsection{非线性系统的局部轨迹稳定}
+
+时变LQR最强大的应用之一涉及对非线性系统的名义轨迹进行线性化，并使用LQR提供轨迹控制器。这将与我们在轨迹优化章节中开发的算法很好地联系在一起。
+
+让我们假设我们有一个名义轨迹$x_0(t)$，$u_0(t)$定义在$t \in [t_1, t_2]$。类似于时不变分析，我们首先定义相对于轨迹的局部坐标系：
+\[
+\bar{x}(t) = x(t) - x_0(t), \quad \bar{u}(t) = u(t) - u_0(t).
+\]
+
+现在我们有
+\[
+\dot{\bar{x}} = \dot{x} - \dot{x}_0 = f(x, u) - f(x_0, u_0),
+\]
+我们可以再次用一阶泰勒展开近似为
+\[
+\dot{\bar{x}} \approx f(x_0, u_0) + \frac{\partial f(x_0, u_0)}{\partial x}(x - x_0) + \frac{\partial f(x_0, u_0)}{\partial u}(u - u_0) - f(x_0, u_0) = A(t)\bar{x} + B(t)\bar{u}.
+\]
+
+这与使用LQR稳定不动点非常相似，但有一些重要的区别。首先，线性化是时变的。其次，我们的线性化对可行轨迹上的任何状态都有效（不仅仅是固定点），因为坐标系沿着轨迹移动。
+
+类似地，我们可以在误差坐标中定义二次代价函数，或者沿轨迹取非线性代价函数的（正定）二阶近似（代价函数中的线性和常数项可以通过为$J^*$参数化完整二次形式轻松纳入推导，如下面的线性二次跟踪推导所示）。
+
+得到的控制器采取形式$\bar{u}^* = -K(t)\bar{x}$或
+\[
+u^* = u_0(t) - K(t)(x - x_0(t)).
+\]
+
+DRAKE提供了FiniteHorizonLinearQuadraticRegulator方法；如果你传递给它非线性系统，它将使用自动微分在适当的坐标中执行线性化。
+
+记住，稳定性是关于时间趋于无穷大时发生什么的陈述。为了谈论稳定轨迹，轨迹必须对所有$t \in [t_1, \infty)$有定义。这可以通过考虑在$t_2 \geq t_1$时间终止于可稳定不动点的有限时间轨迹来实现，并保持在$t \geq t_2$的不动点。在这种情况下，有限时域Riccati方程用无限时域LQR解初始化：$S(t_2) = S_{\infty}$，并从$t_2$到$t_1$反向求解轨迹的其余部分。现在我们可以说是我们已经稳定了轨迹！
+
+\subsection{线性二次最优跟踪}
+
+为了完整性，我们考虑线性二次调节器的稍微更一般的形式。标准LQR推导试图将系统驱动到零。现在考虑问题：
+\[
+\dot{x} = Ax + Bu,
+\]
+\[
+h(x) = (x - x_d(t_f))^T Q_f (x - x_d(t_f)), \quad Q_f = Q_f^T \succeq 0,
+\]
+\[
+\ell(x, u, t) = (x - x_d(t))^T Q(x - x_d(t)) + (u - u_d(t))^T R(u - u_d(t)),
+\]
+\[
+Q = Q^T \succeq 0, \quad R = R^T \succ 0.
+\]
+
+现在，猜测一个解
+\[
+J^*(x, t) = x^T S_{xx}(t)x + 2x^T s_x(t) + s_0(t), \quad S_{xx}(t) = S_{xx}^T(t) \succ 0.
+\]
+
+在这种情况下，我们有
+\[
+\frac{\partial J^*}{\partial x} = 2x^T S_{xx}(t) + 2s_x^T(t), \quad \frac{\partial J^*}{\partial t} = x^T \dot{S}_{xx}(t)x + 2x^T \dot{s}_x(t) + \dot{s}_0(t).
+\]
+
+使用HJB，
+\[
+0 = \min_u \left[(x - x_d(t))^T Q(x - x_d(t)) + (u - u_d(t))^T R(u - u_d(t)) + \frac{\partial J^*}{\partial x}(Ax + Bu) + \frac{\partial J^*}{\partial t}\right],
+\]
+
+我们有
+\[
+\frac{\partial}{\partial u} = 2(u - u_d(t))^T R + (2x^T S_{xx}(t) + 2s_x^T(t))B = 0,
+\]
+\[
+u^*(t) = u_d(t) - R^{-1}B^T [S_{xx}(t)x + s_x(t)].
+\]
+
+HJB可以通过反向积分满足
+\[
+\begin{aligned}
+-\dot{S}_{xx}(t) &= Q - S_{xx}(t)BR^{-1}B^T S_{xx}(t) + S_{xx}(t)A + A^T S_{xx}(t), \\
+-\dot{s}_x(t) &= -Qx_d(t) + [A^T - S_{xx}BR^{-1}B^T]s_x(t) + S_{xx}(t)Bu_d(t), \\
+-\dot{s}_0(t) &= x_d(t)^T Qx_d(t) - s_x^T(t)BR^{-1}B^T s_x(t) + 2s_x(t)^T Bu_d(t),
+\end{aligned}
+\]
+
+从最终条件
+\[
+\begin{aligned}
+S_{xx}(t_f) &= Q_f, \\
+s_x(t_f) &= -Q_f x_d(t_f), \\
+s_0(t_f) &= x_d^T(t_f)Q_f x_d(t_f).
+\end{aligned}
+\]
+
+注意，$S_{xx}$的解与更简单的LQR推导相同，并且是对称的（如我们所假设的）。还要注意，$s_0(t)$对控制没有影响（即使是间接的），因此通常可以忽略。
+
+关于二次形式的快速观察，这可能有助于调试。我们知道$J(x, t)$必须一致为正。当且仅当$S_{xx} \succ 0$和$s_0 > s_x^T S_{xx}^{-1} s_x$时，这成立，后者来自在由$\frac{\partial J^*(x,t)}{\partial x}|_{x=x_{\min}(t)} = 0$定义的$x_{\min}(t)$处评估函数。
+
+\subsection{线性最终边值问题}
+
+有限时域LQR表述可用于通过设置无限$Q_f$来强加严格的最终边值条件。然而，从无限初始条件反向积分Riccati方程并不实用。为了解决这个问题，让我们考虑求解$P(t) = S(t)^{-1}$。使用矩阵关系$\frac{dS^{-1}}{dt} = -S^{-1}\frac{dS}{dt}S^{-1}$，我们有：
+\[
+-\dot{P}(t) = -P(t)QP(t) + BR^{-1}B - AP(t) - P(t)A^T,
+\]
+具有最终条件
+\[
+P(t_f) = 0.
+\]
+
+这个Riccati方程可以反向积分时间求解。
+
+非常有趣且强大的是，如果选择$Q = 0$，因此在时间$T$之前对轨迹不施加位置代价，那么这个逆Riccati方程变成一个可以显式求解的线性ODE。这些关系用于推导可控性格拉姆矩阵，但在这里我们使用它们来设计反馈控制器。
+
+\section{变体与扩展}
+
+\subsection{离散时间Riccati方程}
+
+基本上上述所有结果都有离散时间系统的自然对应。此外，离散时间版本在我们下面将讨论的模型预测控制（MPC）设置中往往更容易思考。
+
+考虑离散时间动力学：
+\[
+x[n+1] = Ax[n] + Bu[n],
+\]
+我们希望最小化
+\[
+\min \sum_{n=0}^{N-1} x^T[n]Qx[n] + u^T[n]Ru[n], \quad Q = Q^T \succeq 0, \quad R = R^T \succ 0.
+\]
+
+代价函数由以下给出
+\[
+J(x, n-1) = \min_u x^T Qx + u^T Ru + J(Ax + Bu, n).
+\]
+
+如果我们再次取
+\[
+J(x, n) = x^T S[n]x, \quad S[n] = S^T[n] \succ 0,
+\]
+那么我们有
+\[
+u^*[n] = -K[n]x[n] = -(R + B^T S[n]B)^{-1}B^T S[n]Ax[n],
+\]
+产生
+\[
+S[n-1] = Q + A^T S[n]A - (A^T S[n]B)(R + B^T S[n]B)^{-1}(B^T S[n]A), \quad S[N] = 0,
+\]
+这是著名的Riccati差分方程。无限时域LQR解由该方程的（正定）不动点给出：
+\[
+S = Q + A^T SA - (A^T SB)(R + B^T SB)^{-1}(B^T SA).
+\]
+
+与连续时间情况一样，这个方程非常重要，以至于我们有特殊的数值配方来求解这个离散时间代数Riccati方程（DARE）。当你在只有离散状态和单个周期时间步的系统上评估LinearQuadraticRegulator方法时，DRAKE会自动委托给这些数值方法。
+
+\begin{example}[离散时间与连续时间LQR]
+你可以在这个笔记本中探索离散时间和连续时间表述之间的关系：
+\end{example}
+
+在强化学习中，考虑无限时域"折扣"代价是流行的：$\min \sum_{n=0}^{\infty} \gamma^n (x^T[n]Qx[n] + u^T[n]Ru[n])$。最优控制器是
+\[
+u^* = -\gamma(R + \gamma B^T SB)^{-1}B^T SAx.
+\]
+
+相应的Riccati方程是
+\[
+S = Q + \gamma A^T SA - \gamma^2 (A^T SB)(R + \gamma B^T SB)^{-1}(B^T SA),
+\]
+其解可以使用DiscreteAlgebraicRiccatiEquation$(\sqrt{\gamma}A, B, Q, \frac{1}{\gamma}R)$找到。
+
+\begin{example}[通过拟合值迭代的LQR]
+在动态规划章节中，我们开发了用于用函数逼近器逼近值函数的通用工具。我认为看到它们在LQR中如何工作出来特别有启发性。让我们考虑离散时间、无限时域、折扣情况。
+
+对于LQR，我们知道最优值函数将采用二次形式$x^T Sx$。虽然它关于$x$是二次的，但这种形式关于参数$S$是线性的。我们可以利用拟合值迭代与线性函数逼近器的一些特殊工具。
+
+我在笔记本中包含了两个版本的值迭代更新——一个在$x$和$u$上采样，另一个只在$x$上采样并使用LQR策略（给定当前估计的代价）来确定$u$。当$\gamma \rightarrow 1$时，差异并不微妙。看一看！
+
+我们必须记住，Riccati方程有多个解——LQR问题的解是（唯一的）正定解。但也有非正定解，它们导致不稳定控制器——这些解确实实现了零Bellman残差。Riccati方程的每个解都是（拟合）值迭代更新的不动点，但只有正定解是算法的不稳定不动点。
+
+为了看到这一点，写$\hat{J}(x) = x^T(S^* + \Delta)x$，其中$S^*$是Riccati方程的任何解，$\Delta$是一个小的偏差矩阵。如果我们通过拟合值迭代更新写出误差动力学，我们可以看到
+\[
+\Delta_{i+1} = (A - BK_i)^T \Delta_i (A - BK_i),
+\]
+其中$K_i$是给定$S_i = S^* + \Delta_i \approx K^*$的最优控制器。这个误差收敛到零当且仅当$(A - BK^*)$是稳定的，这只在$S^* \succ 0$时成立。
+
+继续并在代码中尝试许多不同的初始$S$来为你自己验证这一点。
+\end{example}
+
+\subsection{带输入和状态约束的LQR}
+
+线性最优控制的一个自然扩展是考虑对输入或状态轨迹的严格约束。最常见的是线性不等式约束，例如$\forall n, |u[n]| \leq 1$或$\forall n, x[n] \geq -2$（任何形式为$Cx + Du \leq e$的线性约束都可以用相同的工具求解）。关于离散时间情况下这个问题的解，人们知道很多，但它的计算比无约束情况困难得多。几乎总是，我们放弃求解闭环形式的最优控制策略，而是求解从特定初始条件$x[0]$在某个有限时域上的最优控制轨迹$u[\cdot]$。幸运的是，这个问题是凸优化，我们通常可以足够快和可靠地求解它，以便在每个时间步求解它，有效地将运动规划算法转化为反馈控制器；这个想法是著名的模型预测控制（MPC）。我们将在轨迹优化章节中提供详细信息。
+
+\subsection{流形上的LQR}
+
+确实有闭式解的一个重要情况是带线性等式约束的LQR。这在稳定具有运动学约束的机器人的情况下特别相关，例如闭环运动链，这出现在四连杆机构中，甚至用于双脚着地的双足机器人的线性化。
+
+我们的表述如下：除了线性动力学（在连续时间或离散时间）外，我们还有形式为$Fx = 0$的线性等式约束，其中$F \in \mathbb{R}^{(n-d) \times n}$。形成矩阵$P \in \mathbb{R}^{d \times n}$，它形成$F$的零空间的正交基，使得
+\[
+PP^T = I_{d \times d}, \quad PF^T = 0_{d \times (n-d)}.
+\]
+
+然后对于任何$x$，我们可以写成$x = P^T y + F^T z$，对于某些$y \in \mathbb{R}^d$和$z \in \mathbb{R}^{n-d}$。然而，由于约束的结果，我们知道$Fx = z = 0$。我们不是通过LQR稳定$x$，而是将稳定$y$，使用投影代价和动力学
+\[
+A_y = PA_x P^T, \quad B_y = PB_x, \quad Q_y = PQ_x P^T,
+\]
+其中$A_x$，$B_x$和$Q_x$来自全坐标模型。我选择这样写是因为它在离散和连续时间中是相同的。得到的代价函数由$S_x = P^T S_y P$给出，控制器由$K_x = K_y P$给出，其中$K_y$，$S_y$是约简LQR问题的解。
+
+更一般地，对于具有非线性等式约束的非线性系统，我们将对系统动力学和约束进行线性化，然后应用上述推导。\cite{posa2016}提供了时变LQR版本，它自然遵循。
+
+\begin{example}[平衡赛格威]
+这方面的一个很好的例子是在$x-z$平面内平衡赛格威的任务。在3D中，可以考虑赛格威的非完整轮子，或者将其变成Ballbot。为了模拟目的，可以简单地用适当的碰撞几何构造地面、球和机器人，并将其放入MultibodyPlant。球与地面之间的摩擦接触产生预期的动力学。
+
+设计LQR控制器是另一回事。我们将使用PlanarJoint作为浮动基，给我们4个自由度：$[x, z, \theta_{\text{ball}}, \theta_{\text{bot-ball}}]$。如果我们对这个模型进行线性化并调用LQR，LQR调用将失败，因为系统在全坐标中不可控。第一个原因很容易看到：执行器无法改变$z$，球的垂直位置。也许更微妙的原因是，球在地面上无滑动滚动有一个（完整）约束：$x = -r\theta_{\text{ball}}$，其中$r$是球的半径。
+
+我将使用一个小实现"技巧"。在我的代码中，我不想处理寻找球的静止穿透，而是决定完全移除垂直自由度，并对浮动基使用棱柱关节用于$x$，旋转关节用于$\theta_{\text{ball}}$，而不是PlanarJoint。我配置它使得球有足够的穿透，以至于来自地面的法向力足够大，以至于摩擦锥可以支持滚动所需的水平摩擦力。这通过构造有效地实现了$z$约束（完全移除该自由度）。
+
+为了使用LQR，我们将约束$x = -r\theta_{\text{ball}}$和隐含的$\dot{x} = -r\dot{\theta}_{\text{ball}}$写成
+\[
+Fx = \begin{bmatrix} 1 & r & 0 & 0 & 0 & 0 \\ 0 & 0 & 0 & 1 & r & 0 \end{bmatrix}x = 0.
+\]
+
+零空间矩阵$P$可以数值获得，但这里通过观察得到很简单：
+\[
+P = \begin{bmatrix} \frac{1}{\sqrt{1+r^2}} & -\frac{r}{\sqrt{1+r^2}} & 0 & 0 & 0 & 0 \\ 0 & 0 & 1 & 0 & 0 & 0 \\ \frac{r}{\sqrt{1+r^2}} & \frac{1}{\sqrt{1+r^2}} & 0 & 0 & 0 & 0 \\ 0 & 0 & 0 & \frac{1}{\sqrt{1+r^2}} & -\frac{r}{\sqrt{1+r^2}} & 0 \\ 0 & 0 & 0 & \frac{r}{\sqrt{1+r^2}} & \frac{1}{\sqrt{1+r^2}} & 0 \\ 0 & 0 & 0 & 0 & 0 & 1 \end{bmatrix}.
+\]
+
+我们可以通过线性化MultibodyPlant动力学获得矩阵$A_x \in \mathbb{R}^{6 \times 6}$，$B_x \in \mathbb{R}^{6 \times 1}$。然后我们将用投影矩阵调用LQR。注意，我们将使用MultibodyPlant的离散时间动力学模式（通过在构造函数中传入非零的time\_step），因为离散时间动力学引擎包含我们最先进的和稳健的接触模拟算法。
+
+重要的是，虽然我们用约简模型设计LQR控制器，但我们可以直接在原始模型上运行这个控制器。
+\end{example}
+
+\subsection{隐式形式线性系统的LQR}
+
+考虑由状态空间方程给出的线性系统，
+\[
+E\dot{x} = Ax + Bu,
+\]
+其中$E$可能可逆也可能不可逆。我们认为这个模型处于"隐式形式"，并将在下一章中更多地讨论隐式形式的使用及其与机械系统的强联系。在可稳定性和可检测性条件下\cite{mehrmann1991}，标准无限时域LQR代价函数的解由以下给出
+\[
+J^*(x) = x^T E^T SEx, \quad u^* = -R^{-1}B^T SEx,
+\]
+其中$S$是广义Riccati方程的正定解：
+\[
+E^T SA + ASE^T - E^T SBR^{-1}B^T SE + Q = 0.
+\]
+
+离散时间形式类似地遵循。
+
+\subsection{LQR作为凸优化}
+
+也可以使用线性矩阵不等式（LMIs）设计LQR增益。我将推迟推导直到我们覆盖LQR的策略梯度视图，因为LMI表述基于从基本策略评估标准的变量变化。如果你想提前查看，你可以在那里找到该表述。
+
+求解代数Riccati方程仍然是计算LQR解的首选方法。但知道也可以用凸优化计算它是有帮助的。除了加深我们的理解外，这对于推广基本LQR解（例如鲁棒稳定）或作为更大优化的一部分联合求解LQR增益是有用的。
+
+\subsection{通过最小二乘的有限时域LQR}
+
+我们也可以使用优化获得离散时间有限时域（包括时变或跟踪变体）LQR问题的解——在这种情况下，它实际上简化为一个简单的最小二乘问题。本节中的表述可以被视为Youla参数化（有时称为"Q参数化"）的一个简单实现。这里表述的小变化在LQR的极小极大变体（优化最坏情况性能）中起着重要作用，我们将在鲁棒控制章节中讨论（例如\cite{lofberg2003, sadraddini2020}）。
+
+首先，让我们认识到默认参数化不是凸的。给定
+\[
+\begin{aligned}
+\min & \sum_{n=0}^{N-1} x^T[n]Qx[n] + u^T[n]Ru[n], \quad Q = Q^T \succeq 0, \quad R = R^T \succ 0 \\
+\text{s.t.} \quad & x[n+1] = Ax[n] + Bu[n], \\
+& x[0] = x_0
+\end{aligned}
+\]
+
+如果我们希望搜索形式为
+\[
+u[n] = K_n x[n],
+\]
+的控制器，那么我们有
+\[
+\begin{aligned}
+x[1] &= Ax_0 + BK_0 x_0, \\
+x[2] &= A(A + BK_0)x_0 + BK_1(A + BK_0)x_0, \\
+x[n] &= \left(\prod_{i=0}^{n-1}(A + BK_i)\right)x_0.
+\end{aligned}
+\]
+
+正如你所看到的，代价函数中的$x[n]$项包括我们的决策变量相乘——导致非凸目标。诀窍是重新参数化决策变量，并将反馈写成形式：
+\[
+\tilde{u}[n] = \tilde{K}_n x_0,
+\]
+导致
+\[
+\begin{aligned}
+x[1] &= Ax_0 + B\tilde{K}_0 x_0, \\
+x[2] &= A(A + B\tilde{K}_0)x_0 + B\tilde{K}_1 x_0, \\
+x[n] &= \left(A^n + \sum_{i=0}^{n-1}A^{n-i-1}B\tilde{K}_i\right)x_0.
+\end{aligned}
+\]
+
+现在所有决策变量$\tilde{K}_i$在$x[n]$的解中线性出现，因此在目标中（凸）二次出现。
+
+我们仍然有一个依赖于$x_0$的目标函数，但我们希望为所有$x_0$找到最优的$\tilde{K}_i$。为了实现这一点，让我们从这个最小二乘问题的最优性条件开始，从关于$\tilde{K}_i$的目标梯度开始，它是：
+\[
+x_0 x_0^T \left(\tilde{K}_i^T(R + \sum_{m=i+1}^{N-1}B^T(A^{m-i-1})^T QA^{m-i-1}B) + \sum_{m=i+1}^{N-1}(A^m)^T QA^{m-i-1}B\right).
+\]
+
+我们可以通过求解线性矩阵方程来满足所有$x_0$的这个最优性条件：
+\[
+\tilde{K}_i^T(R + \sum_{m=i+1}^{N-1}B^T(A^{m-i-1})^T QA^{m-i-1}B) + \sum_{m=i+1}^{N-1}(A^m)^T QA^{m-i-1}B = 0.
+\]
+
+我们总可以求解$\tilde{K}_i$，因为它乘以一个（对称）正定矩阵（它是一个正定矩阵和许多半正定矩阵的和），它总是可逆的。
+
+如果你需要恢复原始$K_i$参数，你可以递归地提取它们
+\[
+\begin{aligned}
+\tilde{K}_0 &= K_0, \\
+\tilde{K}_n &= K_n \prod_{i=0}^{n-1}(A + BK_i), \quad 0 < n \leq N-1.
+\end{aligned}
+\]
+
+但这通常实际上并不需要。在某些应用中，知道LQR控制下的性能代价就足够了，或者用基于干扰的反馈（我已经承诺用于鲁棒控制章节）显式处理对干扰的响应。毕竟，我们在这里写的问题表述，没有提到干扰，假设模型是完美的，控制$\tilde{K}_n x_0$与$K_n x[n]$一样适合部署。
+
+"系统级综合"（SLS）是一个重要且略有不同的方法的名称，它直接优化闭环响应\cite{anderson2019}。虽然SLS是一个非常通用的工具，但对于我们这里考虑的特定表述，它简化为创建额外的决策变量$\Phi_i$，使得
+\[
+x[n] = \Phi_n x[0],
+\]
+并将上述优化写成
+\[
+\begin{aligned}
+\min_{\tilde{K}^*, \Phi^*} & \sum_{n=0}^{N-1} x^T[0] (\Phi_n^T Q \Phi_n + \tilde{K}_n^T R \tilde{K}_n) x[0], \\
+\text{s.t.} \quad & \forall n, \quad \Phi_{n+1} = A\Phi_n + B\tilde{K}_n.
+\end{aligned}
+\]
+
+再次，这里呈现的算法如果我们只想要简单情况的解，不如求解Riccati方程高效，但如果我们想将LQR综合与其他目标/约束结合，它们变得非常强大。例如，如果我们想添加一些稀疏约束（例如，强制$\tilde{K}_i$的某些元素为零），那么我们可以求解受线性等式约束的二次优化\cite{wang2014}。
+
+\subsection{最短时间LQR}
+
+即将推出。基本结果可以在\cite{verriest1991}中找到，一些机器人应用例如\cite{glassman2010, liu2017}。对于离散时间系统，\cite{marcucci2023}提供了一个新的计算方法。
+
+\subsection{参数化Riccati方程}
+
+当我们基于非线性系统的线性化（在某个操作状态或轨迹周围）设计LQR控制器时，那么有趣地问：当你改变名义点（或轨迹）时，LQR解如何变化？如果非线性动力学是光滑的，解也会光滑变化吗？
+
+答案是肯定的——Riccati解确实光滑变化，其局部变化可以通过取$A$和$B$矩阵的泰勒近似获得一点工作得到\cite{majumdar2012}。
+
+\section{练习}
+
+\begin{exercise}[Drake图上的LQR]
+为了帮助你更熟悉Drake，\cite{drake-exercise}中的练习将逐步引导你完成构建Drake图并为其设计LQR控制器的过程。系统和图是我们编写模块化代码描述动力学系统的方式，针对系统抽象实现LQR等算法变得非常强大。
+\end{exercise}
+
+\section{注释}
+
+\subsection{有限时域LQR推导（一般形式）}
+
+为了完整性，我在这里包括了连续时间有限时域LQR的推导，包含所有花哨的东西。
+
+考虑时变仿射（近似）连续时间动力学系统，状态空间形式：
+\[
+\dot{x} = A(t)x + B(t)u + c(t),
+\]
+和一般二次形式的运行代价函数：
+\[
+\ell(t, x, u) = \begin{bmatrix} x \\ 1 \end{bmatrix}^T Q(t) \begin{bmatrix} x \\ 1 \end{bmatrix} + \begin{bmatrix} u \\ 1 \end{bmatrix}^T R(t) \begin{bmatrix} u \\ 1 \end{bmatrix} + 2x^T N(t)u,
+\]
+\[
+\forall t \in [t_0, t_f], \quad Q(t) = \begin{bmatrix} Q_{xx}(t) & q_x(t) \\ q_x^T(t) & q_0(t) \end{bmatrix}, \quad Q_{xx}(t) \succeq 0, \quad R(t) = \begin{bmatrix} R_{uu}(t) & r_u(t) \\ r_u^T(t) & r_0(t) \end{bmatrix}, \quad R_{uu}(t) \succ 0.
+\]
+
+观察我们的LQR"最优跟踪"推导适合这种形式，因为我们总可以写成
+\[
+(x - x_d(t))^T Q_t (x - x_d(t)) + (u - u_d(t))^T R_t (u - u_d(t)) + 2(x - x_d(t))^T N_t (u - u_d(t)),
+\]
+通过取
+\[
+\begin{aligned}
+Q_{xx} &= Q_t, & q_x &= -Q_t x_d - N_t u_d, & q_0 &= x_d^T Q_t x_d + 2x_d^T N_t u_d, \\
+R_{uu} &= R_t, & r_u &= -R_t u_d - N_t^T x_d, & r_0 &= u_d^T R_t u_d, \quad N = N_t.
+\end{aligned}
+\]
+
+当然，我们还可以添加具有$Q_f$的二次最终代价。让我们搜索形式为的正定二次、时变代价函数：
+\[
+J(t, x) = \begin{bmatrix} x \\ 1 \end{bmatrix}^T S(t) \begin{bmatrix} x \\ 1 \end{bmatrix}, \quad S(t) = \begin{bmatrix} S_{xx}(t) & s_x(t) \\ s_x^T(t) & s_0(t) \end{bmatrix}, \quad S_{xx}(t) \succ 0,
+\]
+\[
+\frac{\partial J}{\partial x} = 2x^T S_{xx} + 2s_x^T, \quad \frac{\partial J}{\partial t} = \begin{bmatrix} x \\ 1 \end{bmatrix}^T \dot{S} \begin{bmatrix} x \\ 1 \end{bmatrix}.
+\]
+
+写出HJB：
+\[
+\min_u \left[\ell(x, u) + \frac{\partial J}{\partial x}[A(t)x + B(t)u + c(t)] + \frac{\partial J}{\partial t}\right] = 0,
+\]
+
+我们可以找到最小化$u$：
+\[
+\frac{\partial}{\partial u} = 2u^T R_{uu} + 2r_u^T + 2x^T N + (2x^T S_{xx} + 2s_x^T)B = 0,
+\]
+\[
+u^* = -R_{uu}^{-1} \begin{bmatrix} N + S_{xx}B \\ r_u + s_x^T B \end{bmatrix}^T \begin{bmatrix} x \\ 1 \end{bmatrix} = -K(t) \begin{bmatrix} x \\ 1 \end{bmatrix} = -K_x(t)x - k_0(t).
+\]
+
+将其代回HJB得到更新的Riccati微分方程。由于这对所有$x$必须成立，我们可以收集二次、线性和偏移项并将每个分别设为零，得到：
+\[
+\begin{aligned}
+-\dot{S}_{xx} &= Q_{xx} - (N + S_{xx}B)R_{uu}^{-1}(N + S_{xx}B)^T + S_{xx}A + A^T S_{xx}, \\
+-\dot{s}_x &= q_x - (N + S_{xx}B)R_{uu}^{-1}(r_u + B^T s_x) + A^T s_x + S_{xx}c, \\
+-\dot{s}_0 &= q_0 + r_0 - (r_u + B^T s_x)^T R_{uu}^{-1}(r_u + B^T s_x) + 2s_x^T c,
+\end{aligned}
+\]
+具有最终条件$S(t_f) = Q_f$。
+
+在离散时间版本中，我们有……
+
+唷！这些方程的数值解可以通过调用DRAKE中的FiniteHorizonLinearQuadraticRegulator方法获得。愿你永远不必自己键入它们并进行单元测试。
+
+\begin{thebibliography}{99}
+\bibitem{posa2016} Michael Posa and Scott Kuindersma and Russ Tedrake, "Optimization and stabilization of trajectories for constrained dynamical systems", Proceedings of the International Conference on Robotics and Automation (ICRA), pp. 1366-1373, May, 2016.
+\bibitem{mehrmann1991} Volker Mehrmann, "The autonomous linear quadratic control problem: theory and numerical solution", Springer, no. 163, 1991.
+\bibitem{lofberg2003} J. Lofberg, "Approximations of closed-loop minimax MPC", 42nd IEEE International Conference on Decision and Control (IEEE Cat. No.03CH37475), vol. 2, pp. 1438--1442 Vol.2, Dec, 2003.
+\bibitem{sadraddini2020} Sadra Sadraddini and Russ Tedrake, "Robust Output Feedback Control with Guaranteed Constraint Satisfaction", In the Proceedings of 23rd ACM International Conference on Hybrid Systems: Computation and Control, pp. 12, April, 2020.
+\bibitem{anderson2019} James Anderson and John C. Doyle and Steven Low and Nikolai Matni, "System Level Synthesis", arXiv:1904.01634 [cs, math], apr, 2019.
+\bibitem{wang2014} Yuh-Shyang Wang and Nikolai Matni and John C. Doyle, "Localized LQR Optimal Control", arXiv:1409.6404 [cs, math], September, 2014.
+\bibitem{verriest1991} E.I. Verriest and F.L. Lewis, "On the Linear Quadratic Minimum-Time Problem", IEEE Transactions on Automatic Control, vol. 36, no. 7, pp. 859-863, July, 1991.
+\bibitem{glassman2010} Elena Glassman and Russ Tedrake, "A Quadratic Regulator-Based Heuristic for Rapidly Exploring State Space", Under review, 2010.
+\bibitem{liu2017} Sikang Liu and Nikolay Atanasov and Kartik Mohta and Vijay Kumar, "Search-based motion planning for quadrotors using linear quadratic minimum time control", 2017 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS), pp. 2872-2879, Sep., 2017.
+\bibitem{marcucci2023} Tobia Marcucci and Jack Umenberger and Pablo A. Parrilo and Russ Tedrake, "Shortest Paths in Graphs of Convex Sets", arXiv preprint, 2023.
+\bibitem{majumdar2012} Anirudha Majumdar and Mark Tobenkin and Russ Tedrake, "Algebraic Verification for Parameterized Motion Planning Libraries", Proceedings of the 2012 American Control Conference (ACC), pp. 8, June, 2012.
+\end{thebibliography}
+
+\end{document}

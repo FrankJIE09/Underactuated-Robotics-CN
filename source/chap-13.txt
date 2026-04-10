@@ -1,0 +1,22 @@
+CHAPTER 13
+Feedback Motion Planning
+Previous Chapter                 Table of contents                Next Chapter
+Accessibility                                              © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for           Walking,          Running,       Swimming,            Flying,     and
+Manipulation
+
+Russ Tedrake
+
+                                                    © Russ Tedrake, 2024
+                                                 Last modified 2024-3-24.
+              How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                      Table of contents                            Next Chapter
+
+
+

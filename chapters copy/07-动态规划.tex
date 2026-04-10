@@ -1,0 +1,756 @@
+\documentclass[UTF8,a4paper]{ctexart}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+
+\geometry{left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm}
+
+\theoremstyle{definition}
+\newtheorem{example}{示例}[section]
+\newtheorem{exercise}{练习}[section]
+
+\title{第七章\quad 动态规划}
+\author{译自 Russ Tedrake《Underactuated Robotics》}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+在第2章中，我们花了一些时间思考简单摆的相图，并以一个挑战作为结尾：我们能否设计一个非线性控制器，用非常有限的驱动能力来重塑相图，使得直立不动点成为全局稳定的？如果有足够的执行器和无界扭矩，反馈抵消解（例如，反转重力）可以很好地工作，但也可能需要不必要的大量控制努力。为Acrobot和倒立摆系统呈现的能量型摆起控制解更具吸引力，但需要一些技巧，可能无法扩展到更复杂的系统。在这里，我们研究另一种解决问题的方法，使用计算最优控制直接综合反馈控制器。
+
+\section{将控制设计表述为优化问题}
+
+在本章中，我们将介绍最优控制。强化学习是最优控制的机器学习名称；我们稍后在笔记中讨论这种机器学习视角。最优控制之所以强大，有以下几个原因。首先，它非常通用——使我们能够同样好地为全驱动或欠驱动、线性或非线性、确定性或随机性、连续或离散系统指定控制目标。其次，它允许对潜在非常复杂的期望行为进行简洁描述，将控制目标指定为标量目标函数（加上约束列表）。最后，也是最重要的一点，最优控制非常适合数值求解。对于希望获得严谨处理的读者，\cite{bertsekas2000}是一本极好的参考资料；对于希望获得更易读内容的读者，\cite{sutton2018}是一本优秀的（免费）参考资料。
+
+最优控制的基本思想是将控制目标表述为标量代价函数的长期优化。让我们通过考虑一个比简单摆更简单的系统来介绍基本概念。
+
+\begin{example}[双积分器的最优控制表述]
+考虑"双积分器"系统
+\[
+\ddot{q} = u, \quad |u| \leq 1.
+\]
+
+如果你想要一个机械类比（我总是想要），那么你可以将其想象为一个单位质量的砖块在无摩擦表面上沿$x$轴移动，控制输入提供水平力$u$。任务是设计一个控制系统，$u = \pi(x, t)$，$x = [q, \dot{q}]^T$，将这个砖块调节到$x = [0, 0]^T$。
+
+图7.1——作为无摩擦表面上单位质量砖块的双积分器
+
+为了使用最优控制表述这个控制设计问题，我们必须定义一个标量目标，用于评估从每个初始条件$(x_0, t_0)$运行每个候选控制策略$\pi(x, t)$的长期性能，以及必须满足的约束列表。对于将双积分器驱动到原点的任务，可以想象许多能够完成任务的最优控制表述，例如：
+\begin{itemize}
+    \item \textbf{最短时间：}$\min_{\pi} t_f$，约束为$x(t_0) = x_0$，$x(t_f) = 0$。
+    \item \textbf{二次代价：}$\min_{\pi} \int_{t_0}^{\infty} [x^T(t)Qx(t)]dt$，$Q \succ 0$。
+\end{itemize}
+
+第一个是优化时间的约束优化表述，第二个根据状态与原点距离的远近（由矩阵$Q$定义的权重）在每个时刻累积惩罚，因此鼓励更直接朝向目标的轨迹，可能以需要更长时间到达目标为代价。事实上，二次代价将导致对目标的指数趋近，而最短时间表述将在有限时间内到达目标。注意，只有当系统确实能够到达原点时，这两个优化问题才有明确定义的解，否则最短时间问题无法满足终端约束，二次代价中的积分在时间趋于无穷大时也不会收敛到有限值（幸运的是，双积分器系统是可控的，因此可以在有限时间内被驱动到目标）。
+
+注意，输入限制$|u| \leq 1$也是使这个问题良定义的必需条件；否则两个优化都会导致最优策略使用无限控制输入以无限快的速度接近目标。除了输入限制外，限制控制努力的另一种常见方法是在输入（或"努力"）上添加额外的二次代价，例如$\int [u^T(t)Ru(t)]dt$，$R \succ 0$。这可以添加到上述任一表述中。我们将在本章末尾的详细示例中研究这些表述中的许多。
+
+最优控制在机器人学中有着悠久的历史。它最初是为了在工厂中为拾取和放置机器人编程最小时间路径等特殊应用中获得峰值性能。但这种方法的通用性（人们可以使用类似的工具编程几乎任何任务）使基于优化和现在的基于机器学习的控制在最先进的机器人控制系统开发中占据主导地位。
+\end{example}
+
+\begin{example}[双积分器的最短时间问题]
+为了获得更多直觉，让我们对带输入约束的双积分器最短时间问题的解进行非正式推导：
+\[
+\begin{aligned}
+& \text{minimize}_{\pi} \quad t_f \\
+& \text{subject to} \quad x(t_0) = x_0, \\
+& \phantom{\text{subject to}} \quad x(t_f) = 0, \\
+& \phantom{\text{subject to}} \quad \ddot{q}(t) = u(t), \\
+& \phantom{\text{subject to}} \quad |u(t)| \leq 1.
+\end{aligned}
+\]
+
+你期望最优控制器表现出什么行为？
+
+你的直觉可能会告诉你，为了在有限控制输入下以最短时间到达目标，砖块能做的最好的事情是向目标方向最大加速直到到达临界点，然后踩刹车以便正好停在目标处。这被称为bang-bang控制策略；这些策略对于有界输入的系统通常是最优的，对于双积分器它确实是最优的，尽管在我们开发更多工具之前不会证明这一点。
+
+让我们详细研究这个bang-bang策略。首先，我们可以找出在全力刹车时系统恰好在原点静止的状态。让我们从$q(0) < 0$和$\dot{q}(0) > 0$的情况开始，"踩刹车"意味着$u = -1$。积分方程，我们有
+\[
+\begin{aligned}
+\ddot{q}(t) &= u = -1, \\
+\dot{q}(t) &= \dot{q}(0) - t, \\
+q(t) &= q(0) + \dot{q}(0)t - \frac{1}{2}t^2.
+\end{aligned}
+\]
+
+将$t = \dot{q}(0) - \dot{q}$代入解中，揭示系统轨迹是抛物线弧：
+\[
+q = -\frac{1}{2}\dot{q}^2 + c^-, \quad \text{其中} \quad c^- = q(0) + \frac{1}{2}\dot{q}^2(0).
+\]
+
+图7.2——$u = -1$时系统的两个解
+
+类似地，$u = 1$的解是$q = \frac{1}{2}\dot{q}^2 + c^+$，其中$c^+ = q(0) - \frac{1}{2}\dot{q}^2(0)$。
+
+也许这些轨迹中最重要的是直接通过原点的那些（例如，$c^- = 0$）。按照我们的初始逻辑，如果系统在任何$q$处的速度都比我们求解的$\dot{q}$慢，那么最优的做法是猛踩油门（$u = -\text{sgn}(q)$）。如果它比求解的$\dot{q}$快，那么最好的选择仍然是刹车；但不可避免地系统会冲过原点然后不得不返回。我们可以用以下方式总结这个策略：
+\[
+u = \begin{cases}
++1, & \text{如果 } (\dot{q} < 0 \text{ 且 } q \leq \frac{1}{2}\dot{q}^2) \text{ 或 } (\dot{q} \geq 0 \text{ 且 } q < -\frac{1}{2}\dot{q}^2), \\
+0, & \text{如果 } q = 0 \text{ 且 } \dot{q} = 0, \\
+-1, & \text{否则}.
+\end{cases}
+\]
+
+图7.3——最短时间双积分器问题的候选最优（bang-bang）策略
+
+我们可以说明一些最优解轨迹：
+
+图7.4——使用最优策略的系统解轨迹
+
+为了完整性，我们可以通过求解到达切换面所需的时间加上沿切换面移动到目标的时间来计算到目标的最优时间。通过一点代数运算，你会发现到目标的时间$J(x)$由下式给出：
+\[
+J(x) = \begin{cases}
+2\sqrt{\frac{1}{2}\dot{q}^2 - q} - \dot{q}, & u = +1 \text{ 区域}, \\
+0, & u = 0, \\
+\dot{q} + 2\sqrt{\frac{1}{2}\dot{q}^2 + q}, & u = -1.
+\end{cases}
+\]
+
+图7.5——使用bang-bang策略到原点的时间
+
+注意，"到原点的时间函数"在状态上是连续的（虽然不是光滑的），即使策略是不连续的。
+\end{example}
+
+\subsection{加性代价}
+
+当我们开始开发最优控制的理论和算法工具时，我们将看到某些表述比其他表述更容易处理。一个重要的例子是使用加性代价表述目标函数时可以带来的巨大简化，因为它们通常产生递归解。在加性代价表述中，轨迹的长期目标可以写成
+\[
+\int_0^T \ell(x(t), u(t))dt,
+\]
+其中$\ell()$是瞬时代价（也称为"运行代价"），$T$可以是有限实数或$\infty$。我们将有限$T$的问题规范称为"有限时域"问题，$T = \infty$称为"无限时域"问题。无限时域问题和解往往更优雅，但需要小心确保最优控制器的积分收敛（通常通过具有可实现的目标允许机器人累积零代价，或者随着时间增加代价衰减到零）。
+
+我们在上面的双积分器示例中考虑的"二次代价"表述显然可以写成加性代价。乍一看，我们的"最短时间"表述似乎不是这种形式，但实际上我们可以使用无限时域和瞬时代价将其写成加性代价问题
+\[
+\ell(x, u) = \begin{cases}
+0 & \text{如果 } x = 0, \\
+1 & \text{否则}.
+\end{cases}
+\]
+
+我们将在接下来的几章中研究许多解决最优控制问题的方法。在本章的其余部分，我们将专注于加性代价问题及其通过动态规划的解。
+
+\section{最优控制作为图搜索}
+
+对于具有连续状态和连续动作的系统，动态规划是关于加性代价最优控制问题的一套理论思想。对于具有有限离散状态集和有限离散动作集的系统，动态规划还代表了一套非常高效的数值算法，可以计算最优反馈控制器。你们中的许多人以前可能见过它作为图搜索工具的介绍。
+
+想象你有一个有向图，状态（或节点）$\{s_1, s_2, \ldots\} \in S$和与边相关联的"动作"标记为$\{a_1, a_2, \ldots\} \in A$，如下面的简单示例：
+
+图7.6——一个简单的有向图
+
+让我们还假设每条边都有一个相关的权重或代价，使用$\ell(s, a)$表示在状态$s$采取动作$a$的代价。此外，我们将使用以下方式表示转移"动力学"：
+\[
+s[n+1] = f(s[n], a[n]).
+\]
+例如，在上面的图中，$f(s_1, a_1) = s_2$。
+
+有许多算法可用于寻找从起点到目标的最优路径。在动态规划中，关键见解是我们可以通过递归求解从每个节点到目标的最优代价（运行最优控制器时累积的代价），我们将其记为$J^*(s)$，来找到从每个节点的最短路径。一种这样的算法首先初始化估计$\hat{J}^*(s) = 0$对所有$s_i$，然后进行迭代算法
+\[
+\forall i \quad \hat{J}^*(s_i) \Leftarrow \min_{a \in A} [\ell(s_i, a) + \hat{J}^*(f(s_i, a))]. \tag{1}
+\]
+
+这个符号假设更新$f(s, a)$和代价$\ell(s, a)$为每个状态-动作对定义；我们可以为任何缺失的动作添加自转移，这些转移在目标状态有零代价，在其他地方有足够高的代价。在软件中，$\hat{J}^*(s)$可以表示为维数等于离散状态数的向量，方程(1)给出了整个向量的更新。这种被称为值迭代的算法保证收敛到最优代价加上一个常数因子，$\hat{J}^* \rightarrow J^* + c$\cite{bertsekas1996}，在实践中收敛很快。通常更新是批量完成的——例如，对所有$i$同时更新估计——但异步版本（状态一次更新一个）只要每个状态最终被无限次更新，也是已知收敛的。
+
+值迭代是一个惊人简单的算法，但它完成了相当惊人的事情：它通过迭代评估一步代价，高效地计算从每个状态运行最优策略的长期代价。如果我们知道最优代价，那么提取最优策略就容易了，$a = \pi^*(s)$：
+\[
+\pi^*(s_i) = \arg\min_a [\ell(s_i, a) + J^*(f(s_i, a))]. \tag{2}
+\]
+
+这是一个简单的算法，但使用示例可以帮助我们的直觉。
+
+\begin{example}[网格世界]
+想象一个生活在网格（有限状态）世界中的机器人\cite{sutton1998}。机器人想要到达目标位置，但必须与有障碍物的单元格（由下面动画中的红色坑表示）协商。机器人的动作是向上、向下、向左、向右移动，或什么都不做。
+
+点击此处查看动画。
+
+图7.7——网格世界最短时间问题。目标状态的代价为零，障碍物的代价为10，每个其他状态的代价为1。第一帧显示一步代价，后续帧显示值迭代更新(1)的重复应用——直到收敛。
+
+一如既往，我鼓励你运行笔记本并自己玩代码：
+
+\end{example}
+
+\begin{example}[双积分器的动态规划]
+你可以在DRAKE中使用重心插值离散化连续状态空间（我们将在下面描述）来运行双积分器的值迭代：
+
+请花些时间尝试通过编辑代码来使用不同的代价函数。
+
+\end{example}
+
+让我们花一分钟来欣赏这有多惊人。我们找到双积分器最优控制器的解并不难，但需要一些机械直觉和微分方程的解。得到的策略是非平凡的——bang-bang控制与抛物线切换面。值迭代算法并不直接使用这些——它是一个用于图搜索的简单算法。但值得注意的是，它只需几分钟的计算就能生成本质上相同的策略。
+
+需要注意的是，计算策略与我们推导的最优策略之间存在一些差异，这是由于离散化误差造成的。我们将在练习中要求你探索这些。
+
+然而，这种数值解的真正价值在于，与我们对双积分器的解析解不同，我们可以将这个相同的算法应用于几乎任何数量的动力学系统而无需修改。让我们现在将它应用于简单摆，这在解析上是难以处理的。
+
+\begin{example}[简单摆的动态规划]
+你可以在DRAKE中使用重心插值运行简单摆的值迭代：
+
+同样，你可以通过编辑代码轻松尝试不同的代价函数。
+\end{example}
+
+\section{连续动态规划}
+
+我发现图搜索算法作为第一步非常令人满意，但也很快对使用它所需的离散化感到沮丧。在许多情况下，我们可以做得更好；提出更自然地处理连续动力学系统的算法。我们将在本节中探讨这些扩展。
+
+\subsection{Hamilton-Jacobi-Bellman方程}
+
+重要的是要理解，值迭代方程，方程(1)和(2)，不仅仅是算法。它们也是最优性的充分条件：如果我们能产生满足这些方程的$J^*$和$\pi^*$，那么$\pi^*$必须是最优控制器。对于连续系统有一组类似的条件。对于系统$\dot{x} = f(x, u)$和无限时域加性代价$\int_0^{\infty} \ell(x, u)dt$，我们有：
+\[
+\begin{aligned}
+0 &= \min_u \left[\ell(x, u) + \frac{\partial J^*}{\partial x}f(x, u)\right], \tag{3} \\
+\pi^*(x) &= \arg\min_u \left[\ell(x, u) + \frac{\partial J^*}{\partial x}f(x, u)\right]. \tag{4}
+\end{aligned}
+\]
+
+方程(3)被称为Hamilton-Jacobi-Bellman（HJB）方程。\cite{bertsekas2005}给出了这些方程的通俗推导，作为动力学离散时间近似的极限，也给出了著名的"充分性定理"。\cite{bertsekas2005}中的处理是针对有限时域情况的；我已将其修改为这里的无限时域情况的一种特定形式。
+
+\textbf{定理7.1——HJB充分性定理（非正式陈述）}
+
+考虑系统$\dot{x} = f(x, u)$和无限时域加性代价$\int_0^{\infty} \ell(x, u)dt$，其中$f$和$\ell$是连续函数，$\ell$是一个严格正定函数，仅在唯一状态$x^*$处获得零值。假设$J(x)$是HJB方程的解：$J$在$x$中连续可微并满足
+\[
+0 = \min_{u \in U} \left[\ell(x, u) + \frac{\partial J}{\partial x}f(x, u)\right], \quad \text{对所有 } x.
+\]
+
+进一步假设$J(x)$是正定的，且$\pi(x)$是所有$x$的最小化器。那么，在解的存在性和有界性的一些技术条件下，我们有$J(x) - J(x^*)$是最优代价，$\pi$是最优策略。
+
+这是来自与Sasha Megretski私人通信的更正式版本。
+
+给定开子集$\Omega \subset \mathbb{R}^n$，具有选定元素$x^*$，子集$U \subset \mathbb{R}^m$，连续函数$f: \Omega \times U \rightarrow \mathbb{R}^n$，$g: \Omega \times U \rightarrow [0, \infty)$，连续可微函数$V: \Omega \rightarrow [0, \infty)$，和函数$\mu: \Omega \rightarrow U$，使得
+\begin{enumerate}
+    \item[(a)] $g(x, u)$是严格正定的，这意味着对于每个序列向量$x_k \in \Omega$，$u_k \in U$（$k = 1, 2, \ldots$），使得$\lim_{k \to \infty} g(x_k, u_k) = 0$，都有$\lim_{k \to \infty} x_k = x^*$；
+    \item[(b)] 函数$g_V: \Omega \times U \rightarrow \mathbb{R}$，定义为
+    \[
+    g_V(x, u) = g(x, u) + \frac{dV(x)}{dx}f(x, u), \tag{5}
+    \]
+    是非负的，并在$u = \mu(x)$时达到零值；
+    \item[(c)] 对于每个$x_0 \in \Omega$，方程组
+    \[
+    \begin{aligned}
+    \dot{x}(t) &= f(x(t), u(t)), \quad x(0) = x_0 \quad \text{（即 } x(t) = x_0 + \int_0^t f(x(\tau), u(\tau))d\tau \text{）}, \tag{6} \\
+    u(t) &= \mu(x(t)), \tag{7}
+    \end{aligned}
+    \]
+    至少有一个分段连续解$x: [0, \infty) \rightarrow \Omega$，$u: [0, \infty) \rightarrow U$。
+\end{enumerate}
+
+那么，对于每个$x_0 \in \Omega$，泛函
+\[
+J(x, u) = \int_0^{\infty} g(x(t), u(t))dt,
+\]
+在满足(6)的所有分段连续对$(x, u)$的集合上定义，在每个满足(6)、(7)的分段连续解处达到其最小值$V(x_0) - V(x^*)$。
+
+\textbf{证明。}首先，观察到对于满足(6)的所有分段连续$(x, u)$，
+\begin{enumerate}
+    \item[I.] 由于(5)，
+    \[
+    \int_0^T g(x(t), u(t))dt = V(x_0) - V(x(T)) + \int_0^T g_V(x(t), u(t))dt; \tag{8}
+    \]
+    \item[II.] 每当$J(x, u) < \infty$时，存在一列正数$T_k$，$k = 1, 2, \ldots$，$T_k \rightarrow +\infty$，使得$g(x(T_k), u(T_k)) \rightarrow 0$，根据假设(a)，这意味着当$k \rightarrow \infty$时$x(T_k) \rightarrow x^*$。
+\end{enumerate}
+
+特别地，对于满足(6)的分段连续解$(x, u)$，额外满足方程(7)，条件(I)意味着
+\[
+\int_0^T g(x(t), u(t))dt = V(x_0) - V(x(T)) \leq V(x_0).
+\]
+
+由于上界$V(x_0)$不依赖于$T$，且$g(x(t), u(t)) \geq 0$是非负的，我们得出结论
+\[
+\int_0^{\infty} g(x(t), u(t))dt < \infty.
+\]
+
+因此观察(**)适用，对于相应的$T_k$，
+\[
+\begin{aligned}
+J(x, u) &= \int_0^{\infty} g(x(t), u(t))dt = \lim_{k \to \infty} \int_0^{T_k} g(x(t), u(t))dt \\
+&= \lim_{k \to \infty} V(x_0) - V(x(T_k)) = V(x_0) - V(x^*).
+\end{aligned}
+\]
+
+此外，由于$g$是非负的，不等式$V(x_0) \geq V(x^*)$必须对每个$x_0 \in \Omega$成立。
+
+为了完成证明，对于(6)的任意分段连续解，方程(8)与$g_V$的非负性一起意味着
+\[
+J(x, u) = \int_0^T g(x(t), u(t))dt \geq V(x_0) - V(x(T)).
+\]
+
+当$J(x, u) < \infty$时，将其应用于$T = T_k$，其中$T_k$在观察(II)中描述，并取$k \rightarrow \infty$的极限（且$x(T_k) \rightarrow x^*$），得到$J(x, u) \geq V(x_0) - V(x^*)$。$\square$
+
+在不同的假设下也可以证明充分性。这里的特定假设是为了确保$J(x(0)) < \infty$意味着$x(t) \rightarrow x^*$。正如Sasha所说，"没有类似的东西，就会出现各种反例。"
+
+作为验证最优性的工具，HJB方程实际上 surprisingly 容易使用：我们可以通过在最优代价函数$J^*$上检查导数条件来验证无限时域目标的最优性，而无需进行任何积分。让我们看看这在双积分器示例中是如何发挥作用的。
+
+\begin{example}[双积分器的HJB]
+考虑使用二次代价将双积分器（这次没有输入限制）调节到原点的问题：
+\[
+\ell(x, u) = q^2 + \dot{q}^2 + u^2.
+\]
+
+我（未经推导）声称此目标的最优控制器是
+\[
+\pi(x) = -q - \sqrt{3}\dot{q}.
+\]
+
+为了让你相信这确实是最优的，我给出了以下代价函数：
+\[
+J(x) = \sqrt{3}q^2 + 2q\dot{q} + \sqrt{3}\dot{q}^2.
+\]
+
+取
+\[
+\frac{\partial J}{\partial q} = 2\sqrt{3}q + 2\dot{q}, \quad \frac{\partial J}{\partial \dot{q}} = 2q + 2\sqrt{3}\dot{q},
+\]
+我们可以写出
+\[
+\ell(x, u) + \frac{\partial J}{\partial x}f(x, u) = q^2 + \dot{q}^2 + u^2 + (2\sqrt{3}q + 2\dot{q})\dot{q} + (2q + 2\sqrt{3}\dot{q})u.
+\]
+这是关于$u$的凸二次函数，因此我们可以通过对$u$的梯度求值为零来找到关于$u$的最小值。
+\[
+\frac{\partial}{\partial u}\left[\ell(x, u) + \frac{\partial J}{\partial x}f(x, u)\right] = 2u + 2q + 2\sqrt{3}\dot{q}.
+\]
+
+将其设为0并求解$u$得到：
+\[
+u^* = -q - \sqrt{3}\dot{q},
+\]
+从而确认我们的策略$\pi$确实是最小化器。将$u^*$代回HJB显示右边确实简化为零。我希望你信服了！
+\end{example}
+
+注意，对双积分器最短时间问题的到达时间评估HJB也会揭示HJB在该梯度定义良好的任何地方都满足。这当然是在支持我们的bang-bang策略是最优的，但由于$\frac{\partial J}{\partial x}$并非在所有地方都有定义，它实际上并不满足上述充分性定理的要求。由于尖点在最优值函数中很常见，可以说充分性定理中$\frac{\partial J}{\partial x}$到处都有定义的假设使我们当前的陈述非常弱。
+
+\subsection{求解最小化控制}
+
+我们仍然面临一些障碍，无法真正在算法中使用HJB。第一个障碍是对$u$的最小化。当动作集是离散的，如图搜索版本，我们可以评估每个可能动作的一步代价加代价，然后简单地取最好的。对于连续动作空间，通常我们不能依赖评估有限数量的可能$u$来找到最小化器的策略。
+
+一切并未失去。在上面的二次代价双积分器示例中，我们能够根据代价显式求解最小化$u$。事实证明，这种策略实际上对我们感兴趣的许多问题都有效，即使系统（我们给定的）或代价函数（我们可以自由选择，但应该是表达性的）变得更加复杂。
+
+回想一下，我已经试图让你相信大多数感兴趣的系统是控制仿射的，例如我可以写成
+\[
+f(x, u) = f_1(x) + f_2(x)u.
+\]
+
+我们可以通过将运行代价函数限制为以下形式来进一步简化：
+\[
+\ell(x, u) = \ell_1(x) + u^TRu, \quad R = R^T \succ 0.
+\]
+
+在我看来，这不是非常限制性的——我发现自己写下的许多代价函数都可以用这种形式表达。鉴于这些假设，我们可以将HJB写成
+\[
+0 = \min_u \left[\ell_1(x) + u^TRu + \frac{\partial J}{\partial x}[f_1(x) + f_2(x)u]\right].
+\]
+
+由于这是关于$u$的正二次函数，如果系统对$u$没有约束，那么我们可以通过取右边的梯度来闭式求解最小化$u$：
+\[
+\frac{\partial}{\partial u} = 2u^TR + \frac{\partial J}{\partial x}f_2(x) = 0,
+\]
+并将其设为零得到
+\[
+u^* = -\frac{1}{2}R^{-1}f_2^T(x)\left(\frac{\partial J}{\partial x}\right)^T.
+\]
+如果对输入有线性约束，例如扭矩限制，那么更一般地这可以（在任何特定的$x$处）作为二次规划求解。
+
+利用能够闭式求解最优动作的能力，对于生成数值最优控制的基准问题也很有用，因为它可以用于"逆向最优控制"\cite{doyle1996}。
+
+\begin{example}[三次多项式的逆向最优控制]
+考虑形式为$\dot{x} = f_1(x) + xu$的一维系统，运行代价函数$\ell(x, u) = x^2 + u^2$。最优策略是$u^* = -\frac{1}{2}x\frac{\partial J^*}{\partial x}$，导致HJB
+\[
+0 = x^2 - \frac{1}{4}x^2\left(\frac{\partial J^*}{\partial x}\right)^2 + \frac{\partial J^*}{\partial x}f_1(x).
+\]
+
+选择$J^*(x) = x^2$，我们发现这是$f_1(x) = -\frac{1}{2}x + \frac{1}{2}x^3$和$u^* = -x^2$时的代价。
+\end{example}
+
+如果我们的系统不是控制仿射，或者如果我们真的需要指定一个不仅仅是二次的关于$u$的瞬时代价函数，会发生什么？如果目标是产生一个迭代算法，如值迭代，那么一种常见的方法是对HJB在$u$上做一个（正定的）二次近似，并在算法的每次迭代上更新该近似。这种广泛的方法通常被称为微分动态规划（参见\cite{jacobson1970}）。
+
+\subsection{$J^*$的数值解}
+
+在算法中使用HJB的另一个主要障碍是估计的最优代价函数$\hat{J}^*$必须以某种方式用有限数量的数字表示，但我们还不知道它可能采取什么形式。事实上，知道双积分器最短时间问题的到目标时间解，我们看到即使对于非常简单的动力学和目标，这个函数也可能需要是非光滑的。
+
+参数化$\hat{J}^*$——定义在状态空间上的标量值函数——的一种自然方式是在网格上定义值。这种方法承认了与其他学科中用于求解其他偏微分方程（PDE）的相对非常先进的数值方法有密切联系的算法，例如有限元建模或流体动力学中出现的那些。然而，一个重要的区别是，我们的PDE存在于状态空间的维数中，而许多其他学科的网格表示针对的是二维或三维空间进行了优化。此外，我们的PDE可能在状态空间中尖点处有不连续性（或不连续梯度），而这些位置事先并不知道。
+
+如今，另一个自然的选择是使用神经网络或类似丰富参数化的函数逼近器来表示$J^*$。这在强化学习中是常见做法，我们将在本书后面更多地讨论。
+
+\textbf{值迭代与函数逼近}
+
+如果我们用有限参数化函数$\hat{J}^{\alpha*}$近似$J^*$，参数向量为$\alpha$，那么这会立即引发许多重要问题。如果真实代价函数不在规定的函数类中——例如，不存在满足所有$x$的充分条件的$\alpha$——那么我们可能会写一个代价函数来尽可能接近地匹配最优性条件。但我们的代价函数选择很重要。所有状态的误差都同样重要吗？如果我们正在平衡Acrobot，那么显然与直立条件附近的精确代价相比，某些很少访问的状态的精确代价更重要？即使我们可以定义一个我们喜欢的代价函数，我们能在这个更一般的情况下说算法收敛的任何事情吗？
+
+让我们从考虑值迭代更新的最小二乘近似开始。
+
+在值迭代更新中使用最小二乘解有时被称为拟合值迭代，其中$x_k$是从连续空间取的一些样本，对于离散时间系统，迭代的近似解
+\[
+\begin{aligned}
+J^*(x_0) &= \min_{u[\cdot]} \sum_{n=0}^{\infty} \ell(x[n], u[n]), \\
+\text{s.t.} \quad x[n+1] &= f(x[n], u[n]), \quad x[0] = x_0
+\end{aligned}
+\]
+变成
+\[
+\begin{aligned}
+J_k^d &= \min_u [\ell(x_k, u) + \hat{J}^{\alpha*}(f(x_k, u))], \tag{9} \\
+\alpha &\Leftarrow \arg\min_\alpha \sum_k (\hat{J}^{\alpha*}(x_k) - J_k^d)^2. \tag{10}
+\end{aligned}
+\]
+
+由于期望值$J_k^d$依赖于当前对代价的猜测，我们将迭代应用这个值迭代算法，直到（希望）我们达到一些数值收敛。
+
+注意，(10)中的更新与对以下进行最小二乘优化不完全相同
+\[
+\sum_k \left(\hat{J}^{\alpha*}(x_k) - \min_u [\ell(x_k, u) + \hat{J}^{\alpha*}(f(x_k, u))]\right)^2,
+\]
+因为在这个方程中$\alpha$对$\hat{J}^*$的两个出现都有影响。在(10)中，我们通过将$J_k^d$作为固定的期望值来切断这种依赖；这个版本在实践中表现更好。在深度强化学习文献中，我们通过使用权重$\beta$的"目标网络"以类似的方式切断依赖，$\beta$更新比$\alpha$慢：
+\[
+\sum_k \left(\hat{J}^{\alpha*}(x_k) - \min_u [\ell(x_k, u) + \hat{J}^{\beta*}(f(x_k, u))]\right)^2.
+\]
+
+对于非线性函数逼近器，$\alpha$的更新在(10)中通常通过多步（随机）梯度下降来近似。
+
+\textbf{线性函数逼近器}
+
+一般来说，具有通用函数逼近器的值迭代的收敛性和精度保证相当弱。但我们对线性函数逼近器的特殊情况有一些结果。线性函数逼近器的形式为：
+\[
+\hat{J}^{\alpha*}(x) = \sum_i \alpha_i \psi_i(x) = \psi^T(x)\alpha,
+\]
+其中$\psi(x)$是潜在非线性特征的向量。常见的特征示例包括多项式、径向基函数或网格上使用的大多数插值方案。线性函数逼近器的区分特征是能够精确求解$\alpha$以最优地表示期望函数，在最小二乘意义上。对于线性函数逼近器，这很简单：
+\[
+\alpha \Leftarrow \begin{bmatrix} \psi^T(x_1) \\ \vdots \\ \psi^T(x_K) \end{bmatrix}^+ \begin{bmatrix} J_1^d \\ \vdots \\ J_K^d \end{bmatrix},
+\]
+其中$^+$表示Moore-Penrose伪逆。一种"深度学习理论"认为我们可以将深度网络视为线性函数逼近器（具有随机初始化的权重导致最后一层隐藏层成为丰富的随机基向量，与输出线性组合），这可以证明它们如何快速获得零训练误差，然后基于隐式正则化缓慢调整特征。
+
+在有限状态和动作设置中，具有线性函数逼近器的拟合值迭代已知收敛到全局最优$\alpha^*$\cite{tsitsiklis1997}。\cite{munos2008}扩展了这些结果并处理了连续状态-动作情况。\cite{konda2003}给出了到行动者-评论家算法的重要推广，我们很快将讨论。实现收敛在实践中可能需要一些细微之处。在下一章中，我们将看到为什么指数折扣代价函数通常用于帮助值迭代即使对于无限时域表述也能收敛。
+
+\textbf{网格上的值迭代}
+
+想象我们使用网格来逼近状态空间上的代价函数，有$K$个网格点$x_k$。我们想执行值迭代更新：
+\[
+\forall k, \quad \hat{J}^*(x_k) \Leftarrow \min_u [\ell(x_k, u) + \hat{J}^*(f(x_k, u))], \tag{11}
+\]
+但必须处理$f(x_k, u)$可能不会导致直接位于网格点上的下一个状态这一事实。网格的大多数插值方案可以写成附近网格点值的某种加权组合，例如
+\[
+\hat{J}^*(x) = \sum_i \beta_i(x)\hat{J}^*(x_i), \quad \sum_i \beta_i = 1,
+\]
+其中$\beta_i$是第$i$个网格点的相对权重。在DRAKE中，我们实现了重心插值\cite{munos1998}。取$\alpha_i = \hat{J}^*(x_i)$，网格点$i$处的代价估计，我们可以看到这恰恰是拟合值迭代与线性函数逼近的一个重要特例。此外，假设$\beta_i(x_i) = 1$（例如，在网格点处对插值有贡献的唯一一点是网格点本身的值），方程(11)中的更新恰好是最小二乘更新（它达到零误差）。这是你在上面已经尝试过的值迭代示例中使用的表示。
+
+\textbf{神经拟合值迭代}
+
+当然，当今最流行的函数逼近器是基于神经网络的。在这些更通用的逼近器中，我们不能精确求解最小二乘更新(10)，而是尝试用几步（随机）梯度下降来最小化损失函数。在实践中，我们可以使用任何标准优化器（下面的示例默认使用Adam\cite{kingma2014}）。
+
+什么神经网络架构最适合机器人学中的值迭代？AlphaGo著名地使用了卷积网络\cite{silver2016}；在这里，它们可以将棋盘状态表示为图像，平移等变的概念是有意义的。但在机器人学的"深度"强化学习中，当网络的输入是状态向量时，标准选择是使用我在下面示例中使用的简单多层感知器。对于旋转坐标，我们通常不直接传入$\theta$，而是传入$\sin\theta$和$\cos\theta$。
+
+谈到神经网络软件，我主要在这些笔记中使用PyTorch。但对于小问题（具有小神经网络和适度批量大小）如我们将考虑的，与PyTorch来回通信尤其是GPU的开销超过了大部分收益。我也在DRAKE中实现了一个简单的基于CPU的MultilayerPerceptron，可以直接在Systems框架中使用，并在有意义时使用它。我的目标是提供两种方法的示例，以便你可以挑选。
+
+\begin{example}[神经拟合值迭代]
+让我们尝试使用神经网络重现我们的双积分器值迭代示例：
+\end{example}
+
+\begin{example}[连续神经拟合值迭代]
+\cite{lutter2021}中有关于连续神经拟合值迭代的很好的工作。\cite{bansal2021}有我最近见过的关于神经网络的HJB解的一些最完整和令人信服的，并推荐了许多架构和优化训练调整，这些调整可能会产生显著差异。
+\end{example}
+
+\textbf{连续时间系统}
+
+对于具有连续时间动力学系统的解，我必须揭开一个到目前为止为了保持符号简单而隐藏的细节。让我们考虑一个有限时域的问题：
+\[
+\begin{aligned}
+\min_{u[\cdot]} & \sum_{n=0}^{N} \ell(x[n], u[n]), \\
+\text{s.t. } x[n+1] &= f(x[n], u[n]), \quad x[0] = x_0
+\end{aligned}
+\]
+
+当时域是有限时，最优代价和最优策略通常可以依赖于时间（如果邮局下午5点关门，那么你在4:55的行为可能与4点的行为非常不同）。
+
+我们计算的方法是通过反向求解时变代价函数：
+\[
+\begin{aligned}
+J^*(x, N) &= \min_u \ell(x, u), \\
+J^*(x, n-1) &= \min_u [\ell(x, u) + J^*(f(x, u), n)].
+\end{aligned}
+\]
+
+即使在无限时域设置中，人们实际上也可以将值迭代更新的收敛理解为反向求解这个时变代价，直到它达到稳态解（无限时域解）。这是看待为什么值迭代只有在最优代价有界时才收敛的一种方式。
+
+现在让我们考虑连续时间版本。同样，我们有一个时变代价，$J^*(x, t)$。现在
+\[
+\frac{dJ^*}{dt} = \frac{\partial J^*}{\partial x}f(x, u) + \frac{\partial J^*}{\partial t},
+\]
+我们的充分条件是
+\[
+0 = \min_u \left[\ell(x, u) + \frac{\partial J^*}{\partial x}f(x, u) + \frac{\partial J^*}{\partial t}\right].
+\]
+
+但由于$\frac{\partial J^*}{\partial t}$不依赖于$u$，我们可以将其从min中拉出并写出（真正的）HJB：
+\[
+-\frac{\partial J^*}{\partial t} = \min_u \left[\ell(x, u) + \frac{\partial J^*}{\partial x}f(x, u)\right].
+\]
+
+求解这个问题的标准数值方法\cite{osher2003}是在网格上近似$\hat{J}^*(x, t)$，然后向后积分方程（直到收敛，如果目标是找到无限时域解）。如果对于网格点$x_i$我们有$\alpha_i(t) = \hat{J}^*(x_i, t)$，那么：
+\[
+-\dot{\alpha}_i(t) = \min_u \left[\ell(x_i, u) + \frac{\partial \hat{J}^*(x_i, t)}{\partial x}f(x_i, u)\right],
+\]
+其中偏导数用网格上的适当有限差分近似估计，通常右边添加一些"粘性"项以提供额外的数值鲁棒性；参见例如Lax-Friedrichs格式\cite{osher2003}（第5.3.1节）。
+
+也许应用控制中最可见和最一致的数值HJB解运动（至少在机器人学中）来自伯克利Claire Tomlin的团队。他们的工作利用Ian Mitchell的Level Set Toolbox，使用上面漫画化的技术求解Cartesian网格上的Hamilton-Jacobi PDE，甚至包括双积分器的最短时间问题作为教程示例\cite{mitchell2005}。
+
+\section{扩展}
+
+到目前为止我们呈现的基本表述有许多很好的扩展。我将尝试在这里列出一些最重要的。这门课上的许多学生也探索了非常有趣的扩展；例如\cite{yang2020}研究了使用矩阵完成思想对（离散状态）值函数施加低秩结构，以获得尽管只更新一小部分状态的良好的估计。
+
+\subsection{折扣和平均代价表述}
+
+在本章中，我们主要专注于最小化运行代价的无限时域和。每当你写一个无限和（或积分）时，应该立即质疑该和是否收敛到有限值。对于许多控制问题，它确实如此——例如，如果我们将代价设为零在目标处，且控制器可以在有限时间内将系统驱动到目标，或指数地以比代价累积更快的速率。然而，一旦我们进入近似最优控制的领域，我们就可能遇到问题。例如，如果我们形成动力学的离散状态和动作近似，离散化系统可能无法精确到达零代价目标。
+
+保护自己的一种常见方式是向积分代价添加指数折扣因子。这是一个自然的选择，因为它保留了Bellman方程的递归结构。在离散时间中，它采取以下形式
+\[
+\min_{u[\cdot]} \sum_{n=0}^{\infty} \gamma^n \ell(x[n], u[n]),
+\]
+导致Bellman方程
+\[
+J^*(x) = \min_u [\ell(x, u) + \gamma J^*(f(x, u))].
+\]
+
+在连续时间中，我们有\cite{doya2000}
+\[
+\min_{u(\cdot)} \int_0^{\infty} e^{-\frac{t}{\tau}} \ell(x(t), u(t))dt,
+\]
+导致相应的HJB：
+\[
+\frac{1}{\tau}J^*(x) = \min_u \left[\ell(x, u) + \frac{\partial J^*}{\partial x}f(x, u)\right].
+\]
+
+一个警告：这个折扣因子确实会改变最优策略；它也不是没有陷阱。我们将为LQR问题研究折扣代价的特定情况，并看到折扣控制器正是一个假设植物比实际更稳定的控制器。有可能找到导致不稳定控制器的折扣代价的最优控制器。
+
+一个更稳健的替代方案是考虑平均代价表述……（细节即将推出！）
+
+\subsection{有限MDP的随机控制}
+
+动态规划、加性代价方法的最惊人特点之一是它扩展到优化随机系统的相对容易性。
+
+对于离散系统，我们可以通过向边添加动作相关的转移概率来推广图上的动力学。这个新动力系统被称为马尔可夫决策过程（MDP），我们完全用转移概率写出动力学
+\[
+\Pr(s[n+1] = s' | s[n] = s, a[n] = a).
+\]
+对于离散系统，这只是一个大的查找表。我们为任何系统执行产生的代价现在是一个随机变量，因此我们将控制目标表述为优化期望代价，例如
+\[
+J^*(s[0]) = \min_{a[\cdot]} \mathbb{E}\left[\sum_{n=0}^{\infty} \ell(s[n], a[n])\right]. \tag{12}
+\]
+
+注意，还有许多其他潜在的目标，例如最小化最坏情况误差，但期望代价是特殊的，因为它保留了动态规划递归：
+\[
+J^*(s) = \min_a \mathbb{E}[\ell(s, a) + J^*(s')] = \min_a \left[\ell(s, a) + \sum_{s'} \Pr(s'|s, a)J^*(s')\right].
+\]
+
+值得注意的是，如果我们使用这些最优性条件来构造我们的值迭代算法
+\[
+\hat{J}(s) \Leftarrow \min_a \left[\ell(s, a) + \sum_{s'} \Pr(s'|s, a)\hat{J}(s')\right],
+\]
+那么这个算法具有与其确定性系统对应物相同的强收敛保证。而且计算它的成本本质上不会更高！
+
+我们将在笔记后面继续开发用于随机和鲁棒控制的更通用的工具包。
+
+\textbf{确定性、连续状态值迭代的随机解释}
+
+这里可以做出一个特别好的观察。假设我们有离散控制输入和离散时间动力学，但有连续状态空间。回想一下上面描述的网格上的拟合值迭代算法。事实上，得到的更新与我们将系统视为具有$\beta_i$表示转移到状态$x_i$概率的离散状态MDP完全相同！这揭示了离散化对解的影响——这里的离散化误差将导致一种扩散，对应于在邻近节点间传播的概率。
+
+\subsection{线性规划动态规划}
+
+对于离散MDP，值迭代是一个神奇的算法，因为它简单，但已知收敛到全局最优，$J^*$。然而，其他重要的算法也是已知的；其中之一是使用线性规划的求解方法。这种表述提供了一种替代视角，但可能也更具通用性，甚至对于问题的一些实例更有效。
+
+回想方程(1)中的最优性条件。如果我们将代价函数描述为向量，$J_i = J(s_i)$，那么这些最优性条件可以用向量形式重写为
+\[
+J = \min_a [\ell(a) + T(a)J], \tag{13}
+\]
+其中$\ell_i(a) = \ell(s_i, a)$是代价向量，$T_{i,j}(a) = \Pr(s_j | s_i, a)$是转移概率矩阵。让我们将$J$作为决策变量向量，并将方程(13)替换为约束：
+\[
+\forall a, \quad J \leq \ell(a) + T(a)J. \tag{14}
+\]
+
+显然，对于有限的$a$，这是有限列表的线性约束，对于满足这些约束的任何向量$J$，我们有$J \leq J^*$（逐元素）。现在写出线性规划：
+\[
+\begin{aligned}
+& \text{maximize} \quad c^T J, \\
+& \text{subject to} \quad \forall a, \quad J \leq \ell(a) + T(a)J,
+\end{aligned}
+\]
+其中$c$是任何正向量。这个问题的解是$J = J^*$。
+
+也许更有趣的是，这种方法可以推广到线性函数逼近器。采用上面符号的向量形式，现在我们有一个特征矩阵$\Psi_{i,j} = \psi_j^T(x_i)$，我们可以写出LP
+\[
+\begin{aligned}
+& \text{maximize} \quad \alpha \quad c^T \Psi \alpha, \tag{15} \\
+& \text{subject to} \quad \forall a, \quad \Psi \alpha \leq \ell(a) + T(a)\Psi \alpha. \tag{16}
+\end{aligned}
+\]
+
+这次解不一定是最优的，因为$\Psi \alpha^*$只是近似$J^*$，$c$的元素（称为"状态相关权重"）的相对值可以确定不同特征的近似相对紧度\cite{farias2002}。
+
+\subsection{平方和动态规划}
+
+在某些情况下，线性规划方法可以扩展到连续状态和动作，并具有强保证。这种方法自然遵循我们在即将推出的章节中对Lyapunov函数的研究，并建立在我们为此开发的计算工具上。请随时跳过。
+
+\section{练习}
+
+\begin{exercise}[折扣与值迭代的收敛]
+让我们考虑离散时间、状态和动作版本的值迭代：
+\[
+\hat{J}^*(s_i) \Leftarrow \min_{a \in A} [\ell(s_i, a) + \hat{J}^*(f(s_i, a))], \tag{17}
+\]
+它找到无限时域代价函数$\sum_{n=0}^{\infty} \ell(s[n], a[n])$的最优策略。
+\begin{enumerate}
+    \item[(a)] 如果$J^*$是真正的最优代价，证明任何解$\hat{J}^* = J^* + c$，其中$c$是任何常数标量，是这个值迭代更新的不动点。
+    \item[(b)] 即使估计的代价函数偏离一个常数因子，控制器仍然是最优的吗？
+\end{enumerate}
+
+令人惊讶的是，添加折扣因子可以帮助解决这个问题。考虑无限时域折扣代价：$\sum_{n=0}^{\infty} \gamma^n \ell(s[n], a[n])$，其中$0 < \gamma \leq 1$是折扣因子。
+
+相应的值迭代更新是
+\[
+\hat{J}^*(s_i) \Leftarrow \min_{a \in A} [\ell(s_i, a) + \gamma \hat{J}^*(f(s_i, a))]. \tag{18}
+\]
+
+为简单起见，假设存在一个状态$s_i$，它在最优策略下是零代价不动点；例如$\ell(s_i, \pi^*(s_i)) = 0$和$f(s_i, \pi^*(s_i)) = s_i$。
+\begin{enumerate}
+    \item[(c)] 当$\gamma < 1$时，$\hat{J}^* = J^* + c$仍然是值迭代更新的不动点吗？展示你的工作。
+\end{enumerate}
+\end{exercise}
+
+\begin{exercise}[选择代价函数]
+图7.8显示了以恒定速度$v > 0$在直路上行驶的自动驾驶汽车。让$x$为汽车沿道路的（纵向）位置，$y$为其距中心线的（横向）距离，$\theta$为汽车的航向角。唯一的控制动作是转向速度$u$，它在区间$[u_{\min}, u_{\max}]$内（其中$u_{\min} < 0$和$u_{\max} > 0$）。我们用简单的运动学模型描述汽车动力学
+\[
+\begin{aligned}
+\dot{x} &= v\cos\theta, \\
+\dot{y} &= v\sin\theta, \\
+\dot{\theta} &= u.
+\end{aligned}
+\]
+
+让$x = [x, y, \theta]^T$为状态向量。为了优化汽车轨迹，我们考虑二次目标函数
+\[
+J = \int_0^{\infty} [x^T(t)Qx(t) + Ru^2(t)]dt,
+\]
+其中$Q$是常数正半定（因此对称）矩阵，$R$是常数非负标量（注意这里允许$R = 0$）。
+\begin{enumerate}
+    \item[(a)] 假设我们的唯一目标是尽可能快地将汽车与中心线的距离$y$保持在尽可能小，而不担心其他任何事情。你对$Q$和$R$的选择会是什么？
+    \item[(b)] 如果你将前一点的权重$Q$和$R$乘以任意正系数$\alpha$，汽车的行为会如何变化？
+    \item[(c)] (a)点的代价函数可能很容易导致过度急转弯。你会增加$Q$或$R$的哪个项来缓解这个问题？
+    \item[(d)] 乡村道路的两侧比中心更滑。这类目标函数（二次目标）是否足够丰富，可以包括随汽车距中心线距离增加而增加的急转弯惩罚？
+    \item[(e)] 在这个动力学模型和这个目标函数下，你会选择严格正定的权重矩阵$Q$吗（独立于你想让汽车完成的任务）？为什么？
+\end{enumerate}
+\end{exercise}
+
+\begin{exercise}[不良设定的最优控制问题]
+在这个练习中，我们将看到看似简单的代价函数如何给出令人惊讶的结果。考虑单积分器系统$\dot{x} = u$，初始状态$x(0) = 0$。我们想要找到最小化看似无害的代价函数的控制信号$u(t)$
+\[
+J = \int_0^T x^2(t) + (u^2(t) - 1)^2 dt,
+\]
+其中$T$有限。为此，我们考虑由$\tau > 0$参数化的方波控制：
+\[
+u_\tau(t) = \begin{cases}
+1 & \text{如果 } t \in [0, \tau) \cup [3\tau, 5\tau) \cup [7\tau, 9\tau) \cup \cdots, \\
+-1 & \text{如果 } t \in [\tau, 3\tau) \cup [5\tau, 7\tau) \cup [9\tau, 11\tau) \cup \cdots
+\end{cases}
+\]
+\begin{enumerate}
+    \item[(a)] 状态$x$和输入$u$是什么时，运行代价$\ell(x, u) = x^2 + (u^2 - 1)^2$等于零？
+    \item[(b)] 现在考虑两个控制信号$u_{\tau_1}(t)$和$u_{\tau_2}(t)$，其中$\tau_1 = \tau_2/2$。哪个产生更低的代价$J$？（提示：首先草绘系统状态$x(t)$在这两个控制信号下的演变。）
+    \item[(c)] 当$\tau$越来越小时，代价$J$会发生什么？最优控制信号看起来像什么？你能用有限带宽控制器实现它吗？
+\end{enumerate}
+\end{exercise}
+
+\begin{exercise}[具有二次代价的线性系统]
+考虑标量控制微分方程
+\[
+\dot{x} = x + u,
+\]
+和无限时域代价函数
+\[
+J = \int_0^{\infty} [3x^2(t) + u^2(t)]dt.
+\]
+正如我们在线性二次调节章节中将要看到的，这类问题的最优代价形式为$J^* = Sx^2$。不难看出，这反过来意味着最优控制器具有形式$u^* = -Kx$。
+\begin{enumerate}
+    \item[(a)] 想象一下，你将表达式$J^* = Sx^2$代入这个问题的HJB方程，你求解了$S$，得到$S \leq 0$。这个结果会敲响什么警钟吗？解释你的答案。
+    \item[(b)] 使用HJB充分性定理推导$S$和$K$的最优值。
+    \item[(c)] 使用数字控制器时，我们通常必须采样系统的动力学，并用离散时间模型近似它们。让我们引入时间步$h > 0$并将动力学离散化为
+    \[
+    \frac{x[n+1] - x[n]}{h} = x[n] + u[n],
+    \]
+    目标为
+    \[
+    h\sum_{n=0}^{\infty} (3x^2[n] + u^2[n]).
+    \]
+    以下表达式之一是这个离散问题的正确代价$J^{h*}(x)$。你能在不解离散时间HJB方程的情况下识别它吗？解释你的答案。
+    \begin{enumerate}
+        \item[(i)] $J^{h*}(x) = S_h x^4$，其中$S_h = 3 + h + \sqrt{6h^2}$。
+        \item[(ii)] $J^{h*}(x) = S_h x^2$，其中$S_h = 1 + 2h + 2\sqrt{h^2 + h + 1}$。
+        \item[(iii)] $J^{h*}(x) = S_h x^2$，其中$S_h = 3 + 2h^2 + \sqrt{h^2 + h + 2}$。
+    \end{enumerate}
+\end{enumerate}
+\end{exercise}
+
+\begin{exercise}[最短时间问题的值迭代]
+在这个练习中，我们分析值迭代算法的性能，考虑将其应用于双积分器的最短时间问题。你会找到这个分析所需的一切。花时间浏览笔记本并理解其中的代码，然后回答以下问题。
+\begin{enumerate}
+    \item[(a)] 在笔记本的"值迭代策略性能"部分的末尾，我们绘制了值迭代策略闭环下双积分器的状态轨迹，以及产生的控制信号。
+    \begin{enumerate}
+        \item[(i)] 状态空间轨迹是否遵循我们在示例中看到的理论上最优的二次弧？
+        \item[(ii)] 我们从值迭代得到的控制策略是bang-bang策略吗？换句话说，控制信号是否仅在集合$\{-1, 0, 1\}$中取值？
+        \item[(iii)] 用几句话解释这种行为的原因。
+    \end{enumerate}
+    \item[(b)] 在笔记本的"值迭代算法"部分，增加$q$和$\dot{q}$轴上的节点数以细化值迭代中使用的状态空间网格。这会修复你在(a)点看到的问题吗？
+    \item[(c)] 在笔记本的最后部分，实现示例中的理论上最优控制策略，并使用绘图验证闭环系统是否按预期运行。
+\end{enumerate}
+\end{exercise}
+
+\begin{exercise}[动态规划的线性规划]
+在这个练习中，我们使用线性规划求解动态规划，考虑将其应用于网格世界。你将编写一个线性规划来求解网格世界中的最优代价。
+\end{exercise}
+
+\begin{exercise}[摆起问题的连续拟合值迭代]
+在这个练习中，我们将实现连续时间系统的值迭代，具有连续动作和状态。我们将通过训练神经网络来逼近我们的值函数来实现。你将在中专门工作，实现连续动态规划部分中描述的算法。
+\end{exercise}
+
+\begin{exercise}[值迭代更新的顺序]
+批量值迭代中使用的批量Bellman更新如下：
+\[
+\forall i \in |S| \quad \hat{J}^*(s_i) \leftarrow \min_{a \in A} [l(s_i, a) + \hat{J}^*(f(s_i, a))]
+\]
+批量Bellman更新由算法的每次迭代上的$|S|$个单独Bellman更新组成。在整个问题中，我们使用以下目标到达代价：
+\[
+l(s_i, a) = \begin{cases}
+0 & \text{如果 } s_i = s_5, \\
+1 & \text{否则}
+\end{cases}
+\]
+\begin{enumerate}
+    \item[(a)] 假设我们用图$G = (V, E)$表示我们的动力学，其中顶点表示状态，边表示可用的动作/状态转移。计算以下有向无环图（DAG）的批量值迭代表直到收敛，并计算单个Bellman更新的总次数。注意：你不需要包括检查收敛所需的更新。
+    \item[(b)] 假设我们正在执行异步值迭代，手动指定更新顺序。为上面的图产生最小化到收敛的单个Bellman更新次数的更新顺序，并计算单个更新的总次数。注意：你不需要包括检查收敛所需的更新。
+    \item[(c)] 将(b)部分的更新顺序推广到具有单个起始节点和单个目标节点的任意DAG，通过定义在迭代$n+1$更新的状态集合，以在迭代$n$更新的状态集合为条件。注意：以状态集合而不是单个状态（由异步VI定义）描述更新序列，因为这简化了更新序列的描述。
+    \item[(d)] 假设我们将(c)部分的动态图类扩展到允许循环。取此类图的一个实例并应用值迭代以获得最优值函数。与此值函数相关的最优策略可以包含循环吗？解释你的答案。
+    \item[(e)] （可选，未评分）假设我们在异步值迭代下均匀采样状态（以随机顺序一次更新每个$i$）。异步值迭代以比批量值迭代更少的总Bellman更新收敛的概率是多少？
+\end{enumerate}
+\end{exercise}
+
+\begin{thebibliography}{99}
+\bibitem{bertsekas2000} Dimitri P. Bertsekas, "Dynamic Programming and Optimal Control", Athena Scientific, 2000.
+\bibitem{sutton2018} Richard S. Sutton and Andrew G. Barto, "Reinforcement Learning: An Introduction", MIT Press, 2018.
+\bibitem{bertsekas1996} Dimitri P. Bertsekas and John N. Tsitsiklis, "Neuro-Dynamic Programming", Athena Scientific, October, 1996.
+\bibitem{sutton1998} Richard S. Sutton and Andrew G. Barto, "Reinforcement Learning: An Introduction", MIT Press, 1998.
+\bibitem{bertsekas2005} Dimitri P. Bertsekas, "Dynamic Programming \& Optimal Control", Athena Scientific, vol. I and II, May 1, 2005.
+\bibitem{doyle1996} John Doyle and James A Primbs and Benjamin Shapiro and Vesna Nevistic, "Nonlinear games: examples and counterexamples", Proceedings of 35th IEEE Conference on Decision and Control, vol. 4, pp. 3915--3920, 1996.
+\bibitem{jacobson1970} David H. Jacobson and David Q. Mayne, "Differential Dynamic Programming", American Elsevier Publishing Company, Inc., 1970.
+\bibitem{tsitsiklis1997} John Tsitsiklis and Ben Van Roy, "An Analysis of Temporal-Difference Learning with Function Approximation", IEEE Transactions on Automatic Control, vol. 42, no. 5, pp. 674-690, May, 1997.
+\bibitem{munos2008} R\'{e}mi Munos and Csaba Szepesv\'{a}ri, "Finite-Time Bounds for Fitted Value Iteration", J. Mach. Learn. Res., vol. 9, pp. 815--857, June, 2008.
+\bibitem{konda2003} V. R. Konda and J. N. Tsitsiklis, "Actor-Critic Algorithms", SIAM Journal on Control and Optimization, vol. 42, no. 4, pp. 1143-1166, 2003.
+\bibitem{munos1998} Remi Munos and Andrew Moore, "Barycentric Interpolators for Continuous Space and Time Reinforcement Learning", Advances in Neural Information Processing Systems, vol. 11, pp. 1024--1030, 1998.
+\bibitem{kingma2014} Diederik P Kingma and Jimmy Ba, "Adam: A method for stochastic optimization", arXiv preprint arXiv:1412.6980, 2014.
+\bibitem{silver2016} David Silver and Aja Huang and Chris J Maddison and Arthur Guez and Laurent Sifre and George Van Den Driessche and Julian Schrittwieser and Ioannis Antonoglou and Veda Panneershelvam and Marc Lanctot and others, "Mastering the game of Go with deep neural networks and tree search", nature, vol. 529, no. 7587, pp. 484--489, 2016.
+\bibitem{lutter2021} Michael Lutter and Shie Mannor and Jan Peters and Dieter Fox and Animesh Garg, "Value Iteration in Continuous Actions, States and Time", International Conference on Machine Learning, pp. 7224--7234, 2021.
+\bibitem{bansal2021} Somil Bansal and Claire J Tomlin, "Deepreach: A deep learning approach to high-dimensional reachability", 2021 IEEE International Conference on Robotics and Automation (ICRA), pp. 1817--1824, 2021.
+\bibitem{osher2003} Stanley Osher and Ronald Fedkiw, "Level Set Methods and Dynamic Implicit Surfaces", Springer, 2003.
+\bibitem{mitchell2005} Ian M. Mitchell and Jeremy A. Templeton, "A Toolbox of {H}amilton-{J}acobi Solvers for Analysis of Nondeterministic Continuous and Hybrid Systems", Proceedings of Hybrid Systems Computation and Control, March, 2005.
+\bibitem{yang2020} Yuzhe Yang and Guo Zhang and Zhi Xu and Dina Katabi, "Harnessing Structures for Value-Based Planning and Reinforcement Learning", International Conference on Learning Representations, 2020.
+\bibitem{doya2000} Doya and K., "Reinforcement Learning in Continuous Time and Space", Neural Computation, vol. 12, no. 1, pp. 219-245, January, 2000.
+\bibitem{farias2002} Daniela Pucci de Farias, "The Linear Programming Approach to Approximate Dynamic Programming: Theory and Application", PhD thesis, Stanford University, June, 2002.
+\end{thebibliography}
+
+\end{document}

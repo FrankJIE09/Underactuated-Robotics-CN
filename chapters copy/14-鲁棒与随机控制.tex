@@ -1,0 +1,409 @@
+\documentclass[UTF8,a4paper]{ctexart}
+
+% 基础数学包
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+
+% 图形和颜色
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+% 页面布局
+\usepackage{geometry}
+\geometry{a4paper,left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm}
+
+% 超链接
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue}
+
+% 定理环境
+\theoremstyle{definition}
+\newtheorem{definition}{定义}[section]
+\newtheorem{example}{示例}[section]
+
+\theoremstyle{plain}
+\newtheorem{theorem}{定理}[section]
+
+\title{第14章\quad 鲁棒与随机控制}
+\author{译自 Russ Tedrake《Underactuated Robotics》}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section*{引言}
+
+呈现几个主要思想的相对易消化的综述的目标在本章可能比任何其他章节都更重要。有人说``鲁棒控制是加密的''(意思是你需要知道密码才能进入)。鲁棒控制界一直利用高深的数学,有时以牺牲提供更简单的解释为代价。我认为这是不幸的,因为机器人学和机器学习将受益于与这些工具的更丰富联系,而且也许注定会重新发明许多它们。
+
+鲁棒控制的经典参考是\textsuperscript{[1]}。\textsuperscript{[2]}有更多的时域和通过Riccati方程的开发;我在这里也将这样做。
+
+
+\section{随机模型}
+
+到目前为止,在本讲义中,我们主要关注已知的确定性系统。在随机系统一章中,我们开始研究随机系统的非线性动力学,它可以是美丽的!在本章中,我们将开始考虑这些系统的分析和控制的计算工具。随机性可以有多种形式...我们可能不知道控制方程(例如关节中的摩擦系数),我们的机器人可能在未知地形上行走,受到未知扰动,甚至拾取未知物体。
+
+有许多数学框架可以考虑这种不确定性;对于我们的目的,本章将推广我们的思维到以下形式的方程:
+
+\begin{equation}
+\dot{x} = f(x, u, w, t) \quad \text{或} \quad x[n+1] = f(x[n], u[n], w[n], n),
+\end{equation}
+
+其中 $w$ 是方程的新的随机输入信号,捕获所有这些潜在的可变性。虽然连续时间肯定可以工作,并将 $w(t)$ 作为连续时间随机信号处理(参见Wiener过程),但符号和直觉在我们使用 $w[n]$ 作为离散时间随机信号时更简单。出于这个原因,我们将在本章中将注意力集中在离散时间系统上。
+
+为了模拟这种形式的方程,或针对它们设计控制器,我们需要定义生成 $w[n]$ 的随机过程。通常假设值 $w[n]$ 是独立同分布的(i.i.d.),意味着当 $i \neq j$ 时 $w[i]$ 和 $w[j]$ 是不相关的。因此,我们通常通过概率密度 $w[n] \sim p_w(w)$ 来定义我们的分布。这听起来并不像它可能的那样有限制...如果我们希望处理时间相关的噪声(例如``彩色噪声''),我们方程的格式足够丰富以支持这一点,通过添加额外的状态变量;我们将在下面给出一个``白化滤波器''的例子来建模阵风。我们现在将考虑的方程中随机性的另一个来源是初始条件中的随机性;我们将类似地定义概率密度 $x[0] \sim p_0(x)$。
+
+\noindent\textbf{符号说明:} 符号 $w[n] \sim p_w(w)$ 表示 $w[n]$ 是从分布 $p_w(x)$ 中``抽取''的。
+
+这种建模框架足以让我们传达关键思想;但对于我感兴趣的所有系统来说,它还不够充分。在DRAKE中,我们付出了额外的努力来支持更一般的随机系统情况。这包括在模型初始化时每次从随机中抽取的系统参数建模,但在模拟期间是固定的;可以将这些建模为没有动态的额外状态变量,但这是低效的可能。在其他问题中,即使是状态向量的维度也可能在问题的不同实现中改变!例如,考虑一个机器人在水槽中操纵随机数量的盘子的情况。我不知道许多能很好地处理这种随机性的控制公式,我认为这是一个需要更多思考的优先事项!(我们将在输出反馈一章开始解决这个问题。)
+
+
+\section{随机系统的代价和约束}
+
+给定一个随机模型,我们应该编写什么样的代价函数来捕获性能期望的方面?有许多自然的选择,它们在捕获期望现象和计算可处理性之间提供了很好的权衡。
+
+记住 $x[n]$ 现在是一个随机变量,所以我们想要使用例如 $p_n(x)$ 描述的分布来编写我们的代价和约束。广义上讲,有几种方式可以指定代价:
+
+\begin{itemize}
+\item \textbf{平均代价}, $\mathbb{E}\left[\sum_n \ell(x[n], u[n])\right]$,或某些时间平均/折扣变体。这是迄今为止最流行的选择(特别是在强化学习中),因为它保留了加性代价的动态规划递归。
+
+\item \textbf{最坏情况代价},例如 $\min_{u[\cdot]} \max_{x[0],w[\cdot]} \sum_n \ell(x[n], u[n])$。当我们能够上限这个代价并压低这个界时,这有时被称为保证代价控制。
+
+\item \textbf{相对最坏情况}(又名``增益界限'')。即使对于线性系统,对所有 $w$ 限制绝对性能会导致空洞的界限;通过相对于扰动输入的大小来评估我们的性能指标,我们可以做得更好。
+
+\item \textbf{风险价值(VaR)}以及来自经济学和运筹学的其他相关指标。VaR($\alpha$)是如果我们忽略分布的尾部(概率合计最多为$\alpha$的更差结果)的最大代价。注意VaR易于理解,但相关量``条件风险价值''(CVaR)具有优越的数学性质,包括与凸优化的联系\textsuperscript{[3]}。
+
+\item \textbf{后悔公式}试图最小化设计的控制器与例如某个类中最优控制器之间的差异,该控制器可以访问特权信息,例如事先知道扰动 $w[n]$。这些公式在在线优化领域变得流行,我们现在开始看到控制的``后悔界限''。
+\end{itemize}
+
+类似地,我们可以考虑如何将我们的确定性约束,例如 $g(x) \leq 0$,推广到随机框架中:
+
+\begin{itemize}
+\item \textbf{机会约束},形式为例如 $\Pr[g(x) > 0] \leq \alpha$。例如,我们可能希望保证我们的飞机撞到树的概率小于$\alpha$。即使对于高斯不确定性和多面体约束,这些量也很难精确评估;我们通常会做出近似\textsuperscript{[4]},尽管有希望用Lyapunov型论证提供严格界限\textsuperscript{[5]}。
+
+\item \textbf{最坏情况约束},当取 $\alpha \rightarrow 0$ 时机会约束的极限,往往更适合计算,并直接连接到可达性分析。
+\end{itemize}
+
+``鲁棒控制''这一术语通常与试图保证某些最坏情况性能或最坏情况界限(例如增益界限)的技术类别相关联。``随机最优控制''或``随机控制''这一术语通常用作其他考虑随机性而不一定提供严格鲁棒性保证的方法的总称。
+
+重要的是要认识到,鲁棒控制的支持者不一定是天生的悲观主义者;这是一种哲学立场,关于控制系统在世界上面临的随机性的真实分布进行建模有多么困难。最坏情况分析通常只需要定义随机变量可以取的值的集合,而不需要对这些可能值进行详细分布。要求像``只要峰值阵风低于35英里/小时,这架无人机就不会坠毁''这样的概念在操作上可能要比需要详细的阵风概率分布更实际。但这种更简单的规范确实有一些代价——最坏情况证书通常对系统的真实性能是悲观的,优化最坏情况性能可能导致控制设计中的保守主义。
+
+
+\section{有限马尔可夫决策过程}
+
+贝尔曼方程。
+
+折扣代价。无限时域平均代价。
+
+我们在一个特别容易的案例中已经快速预览了随机最优控制:有限马尔可夫决策过程(MDP)。
+
+
+\section{线性最优控制}
+
+
+\subsection{随机LQR}
+
+让我们考虑(离散时间)LQR问题的随机扩展,其中系统现在受到加性高斯白噪声的影响:
+
+\begin{align}
+x[n+1] &= Ax[n] + Bu[n] + w[n], \\
+\mathbb{E}[w[i]] &= 0, \quad \mathbb{E}[w[i]w^T[j]] = \delta_{ij}\Sigma_w,
+\end{align}
+
+其中 $\delta_{ij}$ 在 $i=j$ 时为1,否则为0,$\Sigma_w$ 是扰动的协方差矩阵,我们取平均代价:
+
+\begin{equation}
+\min \mathbb{E}\left[\sum_{n=0}^{\infty} x^T[n]Qx[n] + u^T[n]Ru[n]\right], \quad Q = Q^T \succeq 0, \quad R = R^T \succ 0.
+\end{equation}
+
+注意,我们在讨论LQR的策略搜索时已经看到了一个版本。
+
+在标准LQR推导中,我们首先假设代价函数具有二次形式。对于随机版本,这是一个合适的起点吗?我们已经研究了受到高斯噪声的线性系统的动力学,并了解到(充其量)我们应该期望它具有高斯平稳分布。但这听起来有问题,不是吗?如果系统不能将系统驱动到零并保持在那里以停止累积代价,那么无限时域代价不是无限的吗(无论控制器如何)?
+
+是的。这个问题的代价函数是无限的!但事实证明它仍有足够的结构供我们使用。特别是,让我们``猜测''一个形式如下的代价函数:
+
+\begin{equation}
+J_n(x) = x^T S_n x + c_n,
+\end{equation}
+
+其中 $c_n$ 是一个(标量)常数。现在我们可以写出贝尔曼方程并做一些代数:
+
+\begin{align}
+J_n(x) &= \min_u \mathbb{E}_w\left[x^T Qx + u^T Ru + [Ax + Bu + w]^T S_{n+1} [Ax + Bu + w] + c_{n+1}\right] \\
+&= \min_u \left[x^T Qx + u^T Ru + [Ax + Bu]^T S_{n+1} [Ax + Bu] + c_{n+1}\right. \\
+&\quad \left. + \mathbb{E}_w[[Ax + Bu]^T S_{n+1} w + w^T S_{n+1}[Ax + Bu]] + \mathbb{E}_w[w^T w]\right] \\
+&= \min_u \left[x^T Qx + u^T Ru + [Ax + Bu]^T S_{n+1} [Ax + Bu] + c_{n+1} + \text{tr}(\Sigma_w)\right].
+\end{align}
+
+第二行通过简单地将所有确定性项从期望值中拉出而得到。第三行通过观察 $x$ 和 $u$ 与 $w$ 不相关,且 $\mathbb{E}[w] = 0$,因此那些交叉项在期望中为零而得到。注意,除了 $c_{n+1}$ 和 $\Sigma_w$ 之外,其余项与确定性(离散时间)LQR版本完全相同。
+
+值得注意的是,因此我们可以在使用 $S_n$ 作为离散Riccati方程的解的同时实现我们的动态规划递归,并且 $c_n = c_{n+1} + \text{tr}(\Sigma_w)$。当我们取 $n \rightarrow \infty$ 时,$S_n$ 收敛于代数Riccati方程的稳态解,只有 $c_n$ 增长到无穷大。因此,即使代价函数是无限的,最优控制仍然是明确定义的:它是我们从确定性LQR问题获得的相同的 $u^* = -Kx$!
+
+注意真正的代价函数趋向无穷大。例如,在强化学习中,通常通过考虑折扣代价公式来避免这种爆炸,
+
+\begin{equation}
+\sum_{n=0}^{\infty} \gamma^n \ell(x[n], u[n]), \quad 0 < \gamma \leq 1,
+\end{equation}
+
+或平均代价公式,
+
+\begin{equation}
+\lim_{N \rightarrow \infty} \frac{1}{N} \sum_{n=0}^{N} \ell(x[n], u[n]),
+\end{equation}
+
+这些是令人满意的解决方案,但请确保理解为什么必须使用它们。
+
+
+\subsection{非独立同分布扰动}
+
+上面的LQR推导假设扰动 $w[n]$ 是独立同分布(i.i.d.)的。但我们想要建模的许多扰动并不是i.i.d.。例如,考虑在风中的无人机飞行。风在时间上是相关的,有时会积聚成阵风,但即使是那些阵风相对于控制系统的任何采样率来说也相对较长。
+
+事实上,风的标准模型通常是将高斯i.i.d.随机信号通过线性低通滤波器传递的输出\textsuperscript{[6]}。这表明使用LQR来稳定在风中的无人机的一个非常自然的方法:为联合风+无人机系统设计控制器。该系统的状态包含无人机状态和风状态,因此所得控制器将具有以下形式
+
+\begin{equation}
+u = -K \begin{bmatrix} x_{\text{uav}} \\ x_{\text{wind}} \end{bmatrix}.
+\end{equation}
+
+在实践中,这意味着控制器除了标准(无人机)状态估计器外,还需要依赖风的在线估计器。
+
+\begin{example}[在风中的四旋翼飞行。]
+\label{ex:quadrotor_wind}
+\end{example}
+
+
+\subsection{$\mathcal{L}_2$增益}
+
+我们应该使用哪个代价函数来对线性系统进行最坏情况设计和分析?当然,我们可以对 $w$ 的大小设置绝对界限,并执行可达性分析(我们将在下面进行)。但是知道对 $w$ 的依赖性是线性的允许我们做更自然的事情,这可以导致更紧密的界限。特别是,我们期望相对于未扰动情况 $x$ 的偏差幅度与扰动 $w$ 的幅度成比例。因此,线性系统的自然界限是相对于扰动大小的响应(从零初始条件)的幅度的相对界限。
+
+通常,这是用标量``$\mathcal{L}_2$增益''$\gamma$完成的,定义为:
+
+\begin{equation}
+\arg\min \gamma \quad \text{subject to} \quad \sup_{w(\cdot) \in \int_0^T \|w(t)\|^2 dt \leq \infty} \frac{\int_0^T \|x(t)\|^2 dt}{\int_0^T \|w(t)\|^2 dt} \leq \gamma^2, \quad \text{或}
+\end{equation}
+
+\begin{equation}
+\arg\min \gamma \quad \text{subject to} \quad \sup_{w[\cdot] \in \sum_n \|w[n]\|^2 \leq \infty} \frac{\sum_{n=0}^N \|x[n]\|^2}{\sum_n \|w[n]\|^2} \leq \gamma^2.
+\end{equation}
+
+``$\mathcal{L}_2$增益''这个名字来自于对信号 $w(t)$ 和 $x(t)$ 使用 $\ell_2$ 范数,它只假设是有限的。
+
+更常见的是,这些增益不是直接用 $x[n]$ 写的,而是用某些``性能输出''$z[n]$写的。例如,如果我们想要限制二次调节器目标作为扰动大小的函数,我们可以最小化
+
+\begin{equation}
+\min_\gamma \quad \text{subject to} \quad \sup_{w[n]} \frac{\sum_{n=0}^N \|z[n]\|^2}{\sum_n \|w[n]\|^2} \leq \gamma^2, \quad z[n] = \begin{bmatrix} Q^{1/2}x[n] \\ R^{1/2}u[n] \end{bmatrix}.
+\end{equation}
+
+这是一个简单但重要的想法,理解它是理解鲁棒控制语言的关键。特别是系统的$\mathcal{H}_2$范数(从 $w$ 到 $z$ 的输入)是脉冲响应的能量;当 $z$ 如上选择为代表二次调节器代价时,它对应于期望的LQR代价。系统的$\mathcal{H}_\infty$范数(从 $w$ 到 $z$)是传递函数的最大奇异值;它对应于$\mathcal{L}_2$增益。
+
+\textbf{耗散不等式}
+
+认证系统$\mathcal{L}_2$增益的机制之一来自Lyapunov分析的推广,通过所谓``耗散不等式''考虑系统输入的贡献。耗散不等式是一个通用工具,$\mathcal{L}_2$增益分析只是它们的一个应用;更广泛的处理请参见\textsuperscript{[7]}或\textsuperscript{[8, 第2章]}。
+
+非正式地,想法是将Lyapunov条件 $V(x) \succ 0$, $\dot{V}(x) \preceq 0$ 推广成更一般的形式
+
+\begin{equation}
+V(x) \succ 0, \quad \dot{V}(x) \preceq s(x, w),
+\end{equation}
+
+其中 $w$ 是本设置中感兴趣的输入,$s()$ 是代表``供给率''的标量量。一旦系统有输入,$V$ 的值可能上升也可能下降,但如果我们能用输入的简单函数来限制它上升的方式,那么我们可能仍然能够为系统提供输入到状态或输入到输出的界限。对导数条件两边关于时间积分得到:
+
+\begin{equation}
+\forall x(0), \quad V(x(T)) \leq V(x(0)) + \int_0^T s(x(t), w(t))dt.
+\end{equation}
+
+为了在输入 $w(t)$ 和输出 $z(t)$ 之间获得$\mathcal{L}_2$增益的界限,感兴趣的供给率是
+
+\begin{equation}
+s(x, w) = \gamma^2 \|w\|^2 - \|z\|^2,
+\end{equation}
+
+它给出
+
+\begin{equation}
+\forall x(0), \quad V(x(T)) \leq V(x(0)) + \int_0^T \gamma^2 \|w(t)\|^2 dt - \int_0^T \|z(t)\|^2 dt.
+\end{equation}
+
+现在,由于这对所有 $x(0)$ 都成立,它对 $x(0) = 0$ 成立。此外,我们知道 $V(x(T))$ 是非负的,所以我们也有
+
+\begin{equation}
+0 \leq V(x(T)) \leq \int_0^T \gamma^2 \|w(t)\|^2 dt - \int_0^T \|z(t)\|^2 dt.
+\end{equation}
+
+因此,如果我们能找到满足这个供给率的耗散不等式的 $V$,我们就认证了 $\gamma$ 是系统的$\mathcal{L}_2$增益:
+
+\begin{equation}
+\frac{\int_0^T \|z(t)\|^2 dt}{\int_0^T \|w(t)\|^2 dt} \leq \gamma^2.
+\end{equation}
+
+\textbf{小增益定理}
+
+即将推出...
+
+模型不确定性作为特例。
+
+
+\subsection{鲁棒LQR作为$\mathcal{H}_\infty$}
+
+让我们考虑LQR问题的鲁棒变体:
+
+\begin{equation}
+\min_{u[\cdot]} \max_{w[\cdot]} \sum_{n=0}^{\infty} x^T[n]Qx[n] + u^T[n]Ru[n] - \gamma^2 w^T[n]w[n],
+\end{equation}
+
+约束条件为:$$x[n+1] = Ax[n] + Bu[n] + B_w w[n], \quad Q = Q^T \succeq 0, \quad R = R^T \succ 0.$$
+
+选择这个代价函数的原因将在推导中变得清晰,但直觉是我们希望奖励控制器对大的 $w[\cdot]$ 有小的响应。注意与随机LQR公式的不同,这里我们不指定 $w[n]$ 的分布,事实上我们甚至不将其限制在有界集合中。我们只知道在每个时间步,一个全知的对手被允许选择试图最大化这个目标的 $w[n]$。
+
+事实上,由于我们不需要指定连续时间随机过程,而且连续时间推导更干净,现在我认为也更熟悉,让我们用连续时间来做这个。
+
+\begin{equation}
+\min_{u[\cdot]} \max_{w[\cdot]} \int_0^{\infty} dt \left[x^T(t)Qx(t) + u^T(t)Ru(t) - \gamma^2 w^T(t)w(t)\right],
+\end{equation}
+
+约束条件为:$$\dot{x}(t) = Ax(t) + Bu(t) + B_w w(t), \quad Q = Q^T \succeq 0, \quad R = R^T \succ 0.$$
+
+我们将再次猜测一个二次代价函数:
+
+\begin{equation}
+J(x) = x^T Sx, \quad S = S^T \succ 0.
+\end{equation}
+
+动态规划递归对这个问题仍然成立,产生贝尔曼方程:
+
+\begin{equation}
+\forall x, \quad 0 = \min_u \max_w \left[x^T Qx + u^T Ru - \gamma^2 w^T w + \frac{\partial J^*}{\partial x}[Ax + Bu + B_w w]\right].
+\end{equation}
+
+由于内部是 $w$ 上的凹二次型,我们可以通过找到最大值来求解对手:
+
+\begin{align}
+\frac{\partial}{\partial w} &= -2\gamma^2 w^T + 2x^T SB_w, \\
+w^* &= \frac{1}{\gamma^2} B_w^T Sx.
+\end{align}
+
+这是能够造成最大代价的扰动输入;对手的最优策略。现在我们可以像我们处理原始LQR问题一样求解其余部分:
+
+\begin{align}
+\frac{\partial}{\partial u} &= 2u^T R + 2x^T SB, \\
+u^* &= -R^{-1} B^T Sx = -Kx.
+\end{align}
+
+将其代回贝尔曼方程得到:
+
+\begin{equation}
+0 = Q + S[\gamma^{-2} B_w B_w^T - BR^{-1} B^T]S + S^T A + A^T S,
+\end{equation}
+
+这是带有涉及 $\gamma$ 的额外一项的原始LQR Riccati方程。像原始LQR Riccati方程一样,我们必须问它是否有正定解 $S$。事实证明,如果系统是可控的且 $\gamma$ 足够大,那么它确实有PD解。然而,当我们减小 $\gamma$ 接近零时,会有一个阈值 $\gamma$ 低于该阈值Riccati方程没有PD解。直观地说,如果 $\gamma$ 太小,那么对手被奖励注入大到足以打破收敛的扰动。
+
+这是有趣的事情:鲁棒LQR代价函数中的 $\gamma$ 可以被解释为系统的$\mathcal{L}_2$增益。回想一下,当我们建立贝尔曼方程和Lyapunov方程之间的联系时,我们观察到贝尔曼方程可以写成 $\forall x, \dot{J}^*(x) \leq -\ell(x, u)$?这里产生:
+
+\begin{equation}
+\forall x, \quad \dot{J}^*(x) \leq \gamma^2 w^T(t)w(t) - x^T(t)Qx(t) - u^T(t)Ru(t).
+\end{equation}
+
+这意味着代价函数是供给率的有效耗散不等式
+
+\begin{equation}
+\gamma^2 w^T(t)w(t) - x^T(t)Qx(t) - u^T(t)Ru(t),
+\end{equation}
+
+它为性能输出 $z = \begin{bmatrix} Q^{1/2}x \\ R^{1/2}u \end{bmatrix}$ 提供$\mathcal{L}_2$增益。此外,我们可以通过找到使Riccati方程有正定解的最小 $\gamma > 0$ 来找到最小$\mathcal{L}_2$增益。并且给定Riccati方程的性质,这可以用 $\gamma$ 的线搜索完成。
+
+因为$\mathcal{L}_2$增益是系统的$\mathcal{H}_\infty$范数,这个搜索最小$\gamma$并取Riccati解的公式是$\mathcal{H}_\infty$控制设计的一个实例。
+
+
+\subsection{线性指数-二次高斯(LEQG)}
+
+\textsuperscript{[9]}观察到最小化以下目标也是直接的:
+
+\begin{equation}
+J = \mathbb{E}\left[\prod_{n=0}^{\infty} e^{x^T[n]Qx[n]} e^{u^T[n]Ru[n]}\right] = \mathbb{E}\left[e^{\sum_{n=0}^{\infty} x^T[n]Qx[n] + u^T[n]Ru[n]}\right],
+\end{equation}
+
+其中 $Q = Q^T \geq 0$, $R = R^T > 0$,通过观察代价与 $\log J$ 单调相关,因此具有相同的最小值(同样的技巧构成了``几何规划''\textsuperscript{[10]}的基础)。这被称为``线性指数-二次高斯''(LEG或LEQG),对于问题的确定性版本(没有过程也没有测量噪声),解与LQR问题相同;它没有增加新的建模能力。但有噪声时,LEQG最优控制器与LQG控制器不同;它们显式依赖于噪声的协方差。
+
+\textsuperscript{[11]}提供了这个框架的广泛处理;LQR/LQG(包括Riccati方程、哈密顿公式等)的几乎所有分析都有带指数代价版本的类比,他认为LQG和$\mathcal{H}_\infty$控制可以理解为该方法的特例。
+
+
+\subsection{自适应控制}
+
+$\mathcal{H}_2$最优控制的标准批评是,最小化期望值不允许对性能有任何保证。$\mathcal{H}_\infty$最优控制的标准批评是,它关注最坏情况,因此可能是保守的,特别是因为先验选择的扰动可能分布是不必要的保守。如果我们能够在线更新我们的不确定性模型,适应我们实际接收到的扰动的统计信息,我们可能会希望恢复一些性能。这是自适应控制的目标之一。
+
+在线自适应控制中的基本问题之一是探索和利用之间的权衡。一些输入可能会驱动系统更快地建立更准确的动力学/不确定性模型,这可能会导致更好的性能。但我们如何形式化这种权衡?
+
+在机器学习中,(上下文)多臂老虎机问题的设置中,这一挑战取得了一些很好的进展。对于我们的目的,你可以将老虎机视为最优控制问题的极限情况,其中没有动力学(一个控制动作的结果不影响下一个控制动作的结果)。在这个更简单的设置中,在线优化社区基于最小化后悔的概念开发了探索-利用策略——通常是在线算法实现的性能与如果我在开始之前就知道实验数据所能实现的性能之间的累积差异。这导致了利用诸如上置信界(UCB)等概念的方法,以及最近使用最小二乘置信界\textsuperscript{[12]}来提供后悔界限的界限。
+
+在过去几年中,我们看到这些结果被转化到线性最优控制的环境中...
+
+
+\subsection{结构化不确定性}
+
+
+\subsection{线性变参数(LPV)控制}
+
+
+\section{轨迹优化}
+
+
+\subsection{蒙特卡洛轨迹优化}
+
+
+\subsection{迭代$\mathcal{H}_2$/iLQG}
+
+
+\subsection{有限时间(可达性)分析}
+
+即将推出...
+
+
+\subsection{鲁棒MPC}
+
+
+\section{非线性分析与控制}
+
+
+\section{域随机化}
+
+
+\section{扩展}
+
+
+\subsection{替代风险/鲁棒性指标}
+
+
+\section*{参考文献}
+
+\begin{enumerate}
+\item Kemin Zhou, John C. Doyle, ``Essentials of Robust Control'', \textit{Prentice Hall}, 1997.
+
+\item I. R. Petersen, V. A. Ugrinovskii, A. V. Savkin, ``Robust Control Design using H-infinity Methods'', \textit{Springer-Verlag}, 2000.
+
+\item Anirudha Majumdar, Marco Pavone, ``How should a robot assess risk? towards an axiomatic theory of risk in robotics'', \textit{Robotics Research}, pp. 75--84, 2020.
+
+\item Guy Scher, Sadra Sadraddini, Russ Tedrake, Hadas Kress-Gazit, ``Elliptical Slice Sampling for Probabilistic Verification of Stochastic Systems with Signal Temporal Logic Specifications'', \textit{To appear in the Proceedings of Hybrid Systems: Computation and Control (HSCC)}, 2022.
+
+\item Jacob Steinhardt, Russ Tedrake, ``Finite-time Regional Verification of Stochastic Nonlinear Systems'', \textit{International Journal of Robotics Research}, vol. 31, no. 7, pp. 901-923, 2012.
+
+\item Joseph Moore, ``Robust Post-Stall Perching with a Fixed-Wing UAV'', PhD thesis, \textit{Massachusetts Institute of Technology}, 2014.
+
+\item Christian Ebenbauer, Tobias Raff, Frank Allgower, ``Dissipation inequalities in systems theory: An introduction and recent results'', \textit{Invited Lectures of the International Congress on Industrial and Applied Mathematics 2007}, pp. 23-42, 2009.
+
+\item Carsten Scherer, Siep Weiland, ``Linear {Matrix} {Inequalities} in {Control}'', \textit{Online Draft}, pp. 293, 2015.
+
+\item D. Jacobson, ``Optimal stochastic linear systems with exponential performance criteria and their relation to deterministic differential games'', \textit{IEEE Transactions on Automatic Control}, vol. 18, no. 2, pp. 124--131, 1973.
+
+\item S. Boyd, S.-J. Kim, L. Vandenberghe, A. Hassibi, ``A Tutorial on Geometric Programming'', \textit{Optimization and Engineering}, vol. 8, no. 1, pp. 67-127, 2007.
+
+\item Peter Whittle, ``Risk-sensitive optimal control'', \textit{Wiley New York}, vol. 20, 1990.
+
+\item Dylan Foster, Alexander Rakhlin, ``Beyond {UCB}: Optimal and Efficient Contextual Bandits with Regression Oracles'', \textit{Proceedings of the 37th International Conference on Machine Learning}, vol. 119, pp. 3199--3210, 2020.
+
+\item Sergey Levine, Chelsea Finn, Trevor Darrell, Pieter Abbeel, ``End-to-end training of deep visuomotor policies'', \textit{The Journal of Machine Learning Research}, vol. 17, no. 1, pp. 1334--1373, 2016.
+
+\item D.Q. Mayne, M.M. Seron, SV Rakovic, ``Robust model predictive control of constrained linear systems with bounded disturbances'', \textit{Automatica}, vol. 41, no. 2, pp. 219--224, 2005.
+
+\item Sadra Sadraddini, Russ Tedrake, ``Linear Encodings for Polytope Containment Problems'', \textit{Proceedings of the 2019 IEEE 58th Conference on Decision and Control (CDC)}, pp. 8, 2019.
+\end{enumerate}
+
+\end{document}

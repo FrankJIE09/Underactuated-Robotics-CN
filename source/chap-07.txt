@@ -1,0 +1,1341 @@
+CHAPTER 7
+Dynamic Programming
+In chapter 2, we spent some time thinking about the phase portrait of the simple
+pendulum, and concluded with a challenge: can we design a nonlinear controller
+to reshape the phase portrait, with a very modest amount of actuation, so that the
+upright fixed point becomes globally stable? With enough actuators and unbounded
+torque, feedback-cancellation solutions (e.g., invert gravity) can work well, but can
+also require an unnecessarily large amount of control effort. The energy-based
+swing-up control solutions presented for the Acrobot and cart-pole systems are
+considerably more appealing, but required some cleverness and might not scale to
+more complicated systems. Here we investigate another approach to the problem,
+using computational optimal control to synthesize a feedback controller directly.
+
+
+7.1 FORMULATING CONTROL DESIGN AS AN OPTIMIZATION
+In this chapter, we will introduce optimal control. Reinforcement learning is the
+machine learning name for optimal control; we'll discuss that machine learning
+perspective later in the notes. Optimal control is powerful for a number of reasons.
+First and foremost, it is very general - allowing us to specify the goal of control
+equally well for fully-actuated or underactuated, linear or nonlinear, deterministic
+or stochastic, and continuous or discrete systems. Second, it permits concise
+descriptions of potentially very complex desired behaviors, specifying the goal of
+control as a scalar objective (plus a list of constraints). Finally, and most importantly,
+optimal control is very amenable to numerical solutions. [1] is a fantastic reference
+on this material for those who want a somewhat rigorous treatment; [2] is an
+excellent (free) reference for those who want something more approachable.
+
+The fundamental idea in optimal control is to formulate the goal of control as the
+long-term optimization of a scalar cost function. Let's introduce the basic concepts
+by considering a system that is even simpler than the simple pendulum.
+ Example 7.1 (Optimal Control Formulations for the
+ Double Integrator)
+ Consider the "double integrator" system
+
+                                        q̈ = u,   |u| ≤ 1.
+
+ If you would like a mechanical analog of the system (I always do), then you can
+ think about this as a unit mass brick moving along the x-axis on a frictionless
+ surface, with a control input which provides a horizontal force, u. The task is to
+ design a control system, u = π(x, t), x = [q, q̇] T to regulate this brick to x = [0, 0] T .
+
+
+
+
+  Figure 7.1 - The double integrator as a unit-mass brick on a frictionless surface
+
+ In order to formulate this control design problem using optimal control, we must
+ define a scalar objective which scores the long-term performance of running each
+ candidate control policy, π(x, t), from each initial condition, (x 0 , t 0 ), and a list of
+ constraints that must be satisfied. For the task of driving the double integrator
+ to the origin, one could imagine a number of optimal control formulations which
+ would accomplish the task, e.g.:
+
+       • Minimum time: min π t f , subject to x(t 0 ) = x 0 , x(t f ) = 0.
+       • Quadratic cost: min π ∫ t0 [x T (t)Qx(t)]dt, Q ≻ 0.
+                                  ∞
+
+
+
+ The first is a constrained optimization formulation which optimizes time, and the
+ second accrues a penalty at every instance according to the distance that the state
+ is away from the origin (with weights defined by the matrix Q), and therefore
+ encourages trajectories that go more directly towards the goal, possibly at the
+ expense of requiring a longer time to reach the goal. In fact the quadratic cost
+ will result in an exponential approach to the goal, where as the minimum-time
+ formulation will arrive at the goal in finite time. Note that both optimization
+ problems only have well-defined solutions if it is possible for the system to actually
+ reach the origin, otherwise the minimum-time problem cannot satisfy the terminal
+ constraint, and the integral in the quadratic cost would not converge to a finite
+ value as time approaches infinity (fortunately the double-integrator system is
+ controllable, and therefore can be driven to the goal in finite time).
+
+ Note that the input limits, |u| ≤ 1 are also required to make this problem well-
+ posed; otherwise both optimizations would result in the optimal policy using
+ infinite control input to approach the goal infinitely fast. Besides input limits,
+ another common approach to limiting the control effort is to add an additional
+ quadratic cost on the input (or "effort"), e.g. ∫ [u T (t)Ru(t)]dt, R ≻ 0. This could be
+ added to either formulation above. We will examine many of these formulations in
+ some detail in the examples worked out at the end of this chapter.
+
+
+Optimal control has a long history in robotics. It started out motivated by achieving
+peak performance in niche applications like programming minimum-time paths for
+a pick-and-place robot in a factory. But it is the generality of the approach (one can
+program almost any task using similar tools) that has made optimization-based and
+now machine-learning-based control dominate the way that state-of-the-art robot
+control systems are developed.
+Example 7.2 (The minimum time problem for the
+double integrator)
+For more intuition, let's do an informal derivation of the solution to the minimum
+time problem for the double integrator with input constraints:
+
+                                     minimize π t f
+                                     subject to x(t 0 ) = x 0 ,
+                                                x(t f ) = 0,
+                                                q̈(t) = u(t),
+                                                |u(t)| ≤ 1.
+
+What behavior would you expect an optimal controller to exhibit?
+
+Your intuition might tell you that the best thing that the brick can do, to reach
+the goal in minimum time with limited control input, is to accelerate maximally
+towards the goal until reaching a critical point, then hitting the brakes in order
+to come to a stop exactly at the goal. This is called a bang-bang control policy;
+these are often optimal for systems with bounded input, and it is in fact optimal for
+the double integrator although we will not prove it until we have developed more
+tools.
+
+Let's work out the details of this bang-bang policy. First, we can figure out the
+states from which, when the brakes are fully applied, the system comes to rest
+precisely at the origin. Let's start with the case where q(0) < 0, and q̇(0) > 0, and
+"hitting the brakes" implies that u = −1. Integrating the equations, we have
+
+                                          q̈(t) = u = −1,
+                                          q̇(t) = q̇(0) − t,
+                                                               1 2
+                                    q(t) = q(0) + q̇(0)t −       t .
+                                                               2
+Substituting t = q̇(0) − q̇ into the solution reveals that the system trajectories are
+parabolic arcs:
+                                              1
+                                         q = − q̇ 2 + c − ,
+                                              2
+with c − = q(0) + 12 q̇ 2 (0).
+
+
+
+
+                   Figure 7.2 - Two solutions for the system with u = −1
+
+Similarly, the solutions for u = 1 are q = 12 q̇ 2 + c + , with c + = q(0) − 12 q̇ 2 (0).
+
+Perhaps the most important of these trajectories are the ones that pass directly
+through the origin (e.g., c − = 0). Following our initial logic, if the system is going
+slower than this q̇ for any q, then the optimal thing to do is to slam on the
+accelerator (u = −sgn(q)). If it's going faster than the q̇ that we've solved for, then
+still the best thing to do is to brake; but inevitably the system will overshoot the
+origin and have to come back. We can summarize this policy with:
+
+                  ⎧+1,     if (q̇ < 0 and q ≤ 12 q̇ 2 ) or (q̇ ≥ 0 and q < − 12 q̇ 2 ),
+              u = ⎨0,      if q = 0 and q̇ = 0, or
+                  ⎩
+                   −1,     otherwise.
+
+
+
+
+ Figure 7.3 - Candidate optimal (bang-bang) policy for the minimum-time double
+                              integrator problem.
+
+
+
+
+                  ⎪
+We can illustrate some of the optimal solution trajectories:
+
+
+
+
+       Figure 7.4 - Solution trajectories of system using the optimal policy
+
+And for completeness, we can compute the optimal time to the goal by solving for
+the amount of time required to reach the switching surface plus the amount of
+time spent moving along the switching surface to the goal. With a little algebra,
+you will find that the time to the goal, J(x), is given by
+
+
+
+
+which is plotted here:
+                             ⎧
+
+
+                             ⎩
+                               2√ 12 q̇ 2 − q − q̇, for u = +1 regime,
+                      J(x) = ⎨0,
+                                          1 2
+                                                    for u = 0,
+                               q̇ + 2√ 2 q̇ + q, for u = −1,
+             Figure 7.5 - Time to the origin using the bang-bang policy
+
+ Notice that the "time-to-the-origin function" is continuous over state (though not
+ smooth), even though the policy is discontinuous.
+
+
+
+7.1.1 Additive cost
+
+As we begin to develop theoretical and algorithmic tools for optimal control, we will
+see that some formulations are much easier to deal with than others. One important
+example is the dramatic simplification that can come from formulating objective
+functions using additive cost, because they often yield recursive solutions. In the
+additive cost formulation, the long-term objective for a trajectory can be written as
+                                           T
+                                   ∫           ℓ(x(t), u(t))dt,
+                                       0
+
+where ℓ() is the instantaneous cost (also referred to as the "running cost"), and T can
+be either a finite real number or ∞. We will call a problem specification with a finite
+T a "finite-horizon" problem, and T = ∞ an "infinite-horizon" problem. Problems and
+solutions for infinite-horizon problems tend to be more elegant, but care is required
+to make sure that the integral converges for the optimal controller (typically by
+having an achievable goal that allows the robot to accrue zero cost, or by having
+costs that discount/decay to zero as time increases).
+
+The "quadratic cost" formulation we considered in the double integrator example
+above is clearly written as an additive cost. At first glance, our "minimum-time"
+formulation doesn't appear to be of this form, but we actually can write it as an
+additive cost problem using an infinite horizon and the instantaneous cost
+
+                                ℓ(x, u) = {0           if x = 0,
+                                           1           otherwise.
+
+We will examine a number of approaches to solving optimal control problems
+throughout the next few chapters. For the remainder of this chapter, we will focus
+on additive-cost problems and their solution via dynamic programming.
+7.2 OPTIMAL CONTROL AS GRAPH SEARCH
+For systems with continuous states and continuous actions, dynamic programming
+is a set of theoretical ideas surrounding additive-cost optimal control problems. For
+systems with a finite, discrete set of states and a finite, discrete set of actions,
+dynamic programming also represents a set of very efficient numerical algorithms
+which can compute optimal feedback controllers. Many of you will have seen it
+introduced before as a tool for graph search.
+
+Imagine you have a directed graph with states (or nodes) {s 1 , s 2 , . . . } ∈ S and
+"actions" associated with edges labeled as {a 1 , a 2 , . . . } ∈ A, as in the following trivial
+example:
+
+                                                                 a2
+                                                                                     s4
+                                        s2                                   a2
+                            a1                      a1
+                                                    a1           s3
+                   s1                   a2
+
+                            Figure 7.6 - A simple directed graph.
+
+Let us also assume that each edge has an associate weight or cost, using ℓ(s, a) to
+denote the cost of being in state s and taking action a. Furthermore we will denote
+the transition "dynamics" using
+
+                                       s[n + 1] = f(s[n], a[n]).
+
+For instance, in the graph above, f(s 1 , a 1 ) = s 2 .
+
+There are many algorithms for finding (or approximating) the optimal path from a
+start to a goal on directed graphs. In dynamic programming, the key insight is that
+we can find the shortest path from every node by solving recursively for the optimal
+cost-to-go (the cost that will be accumulated when running the optimal controller),
+which we'll denote J ∗ (s), from every node to the goal. One such algorithm starts by
+initializing an estimate J^∗ (s) = 0 for all s i , then proceeds with an iterative algorithm
+which sets
+
+                           ∀i   J^∗ (s i ) ⇐ min [ℓ(s i , a) + J^∗ (f(s i , a))].            (1)
+                                             a∈A
+
+This notation assumes that the update f(s, a) and cost ℓ(s, a) are defined for every
+state-action pair; we can add self transitions at each state for any missing actions
+which have zero cost for the goal state and sufficiently high cost anywhere else. In
+software, J^∗ (s) can be represented as a vector with dimension equal to the number
+of discrete states, and equation (1) gives us an update for the entire vector. This
+algorithm, appropriately known as value iteration, is guaranteed to converge to the
+optimal cost-to-go up to a constant factor, J^∗ → J ∗ + c [3], and in practice does so
+rapidly. Typically the update is done in batch -- e.g. the estimate is updated for all i
+ at once -- but the asynchronous version where states are updated one at a time is
+also known to converge, so long as every state is eventually updated infinitely often.
+
+Value iteration is an amazingly simple algorithm, but it accomplishes something
+quite amazing: it efficiently computes the long-term cost of an optimal policy from
+every state by iteratively evaluating the one-step cost. If we know the optimal cost-
+to-go, then it's easy to extract the optimal policy, a = π ∗ (s):
+
+                            π ∗ (s i ) = argmin a [ℓ(s i , a) + J ∗ (f(s i , a))].           (2)
+
+It's a simple algorithm, but playing with an example can help our intuition.
+ Example 7.3 (Grid World)
+ Imagine a robot living in a grid (finite state) world [4]. The robot wants to get to
+ the goal location, but has to negotiate cells with obstacles (denoted by the red pit
+ in the animation below). The robot's actions are to move up, down, left, right, or
+ do nothing.
+
+                             Click here for the animation.
+
+  Figure 7.7 - The grid-world minimum-time problem. The goal state has a cost of
+  zero, the obstacles have a cost of 10, and every other state has a cost of 1. The
+      first frame shows the one-step cost, and the next frames show repeated
+          applications of the value iteration update (1) -- until convergence.
+
+ As always, I encourage you to run the notebook and play with the code yourself:
+
+
+
+ Example 7.4 (Dynamic Programming for the Double
+ Integrator)
+ You can run value iteration for the double integrator (using barycentric
+ interpolation to discretize the continuous state space, as we'll describe below) in
+ DRAKE using:
+
+ Please do take some time to try different cost functions by editing the code
+ yourself.
+
+
+Let's take a minute to appreciate how amazing this is. Our solution to finding the
+optimal controller for the double integrator wasn't all that hard, but it required some
+mechanical intuition and solutions to differential equations. The resulting policy
+was non-trivial -- bang-bang control with a parabolic switching surface. The value
+iteration algorithm doesn't use any of this directly -- it's a simple algorithm for graph
+search. But remarkably, it can generate effectively the same policy with just a few
+moments of computation.
+
+It's important to note that there are some differences between the computed policy
+and the optimal policy that we derived, due to discretization errors. We will ask you
+to explore these in the exercises.
+
+The real value of this numerical solution, however, is unlike our analytical solution
+for the double integrator, we can apply this same algorithm to any number of
+dynamical systems virtually without modification. Let's apply it now to the simple
+pendulum, which was intractable analytically.
+
+
+ Example 7.5 (Dynamic Programming for the Simple
+ Pendulum)
+ You can run value iteration for the simple pendulum (again using barycentric
+ interpolation) in DRAKE using:
+
+ Again, you can easily try different cost functions by editing the code yourself.
+
+
+
+
+7.3 CONTINUOUS DYNAMIC PROGRAMMING
+I find the graph search algorithm extremely satisfying as a first step, but also
+become quickly frustrated by the limitations of the discretization required to use
+it. In many cases, we can do better; coming up with algorithms which work more
+natively on continuous dynamical systems. We'll explore those extensions in this
+section.
+
+
+7.3.1 The Hamilton-Jacobi-Bellman Equation
+
+It's important to understand that the value iteration equations, equations (1) and (2),
+are more than just an algorithm. They are also sufficient conditions for optimality: if
+we can produce a J ∗ and π ∗ which satisfy these equations, then π ∗ must be an optimal
+controller. There are an analogous set of conditions for the continuous systems. For
+a system ẋ = f(x, u) and an infinite-horizon additive cost ∫ 0 ℓ(x, u)dt, we have:
+                                                               ∞
+
+
+                                                  ∂J ∗
+                             0 = min [ℓ(x, u) +        f(x, u)],                                (3)
+                                   u              ∂x
+                                                       ∂J ∗
+                        π ∗ (x) = argmin u [ℓ(x, u) +       f(x, u)].                           (4)
+                                                       ∂x
+
+Equation 3 is known as the Hamilton-Jacobi-Bellman (HJB) equation. [5] gives an                       Technically, a Hamilto
+informal derivation of these equations as the limit of a discrete-time approximation                  Jacobi equation is a PD
+of the dynamics, and also gives the famous "sufficiency theorem". The treatment in                    whose time derivative
+[5] is for the finite-horizon case; I have modified it to one particular form of an                   depends on the first-
+infinite-horizon case here.                                                                           order partial derivativ
+                                                                                                      over state, which we g
+                                                                                                      in the finite-time
+  Theorem 7.1 - HJB Sufficiency Theorem (stated                                                       deriviation; Eq 3 is the
+  informally)                                                                                         steady-state solution o
+                                                                                                      the Hamilton-Jacobi
+  Consider a system ẋ = f(x, u) and an infinite-horizon additive cost ∫ 0 ℓ(x, u)dt,
+                                                                                ∞
+                                                                                                      equation.
+  with f and ℓ continuous functions, and ℓ a strictly-positive-definite function that
+  obtains zero only at a unique state x ∗ . Suppose J(x) is a solution to the HJB
+  equation: J is continuously differentiable in x and satisfies
+
+                                             ∂J
+                        0 = min [ℓ(x, u) +      f(x, u)],      for all x.
+                            u∈U              ∂x
+
+  Further assume that J(x) is positive definite and that π(x) is the minimizer for
+  all x. Then, under some technical conditions on the existence and boundedness
+  of solutions, we have that J(x) − J(x ∗ ) is the optimal cost-to-go and π is an
+  optimal policy.
+
+  Here is a more formal version from a personal communication with Sasha
+  Megretski.
+
+  Given an open subset Ω ⊂ R n , with a selected element x ∗ , a subset U ⊂ R m
+  , continuous functions f : Ω × U → R n , g : Ω × U → [0, ∞), continuously
+  differentiable function V : Ω → [0, ∞), and a function μ : Ω → U , such that
+
+       a. g(x, u) is strictly positive definite, in the sense that lim k→∞ x k = x ∗
+            for every sequence of vectors x k ∈ Ω, u k ∈ U (k = 1, 2, …) such that
+          lim k→∞ g(x k , u k ) = 0;
+       b. the function g V : Ω × U → R, defined by
+
+                                                           dV (x)
+                                  g V (x, u) = g(x, u) +          f(x, u),                (5)
+                                                            dx
+           is non-negative, and achieves zero value whenever u = μ(x);
+        c. for every x 0 ∈ Ω, the system of equations
+                                                                            t
+                ẋ(t) = f(x(t), u(t)), x(0) = x 0 (i.e., x(t) = x 0 + ∫ f(x(τ), u(τ)dτ)   (6)
+                                                                        0
+                                                                     u(t) = μ(x(t)),                                             (7)
+
+           has at least one piecewise continuous solution x : [0, ∞) → Ω,
+           u : [0, ∞) → U .
+
+  Then, for every x 0 ∈ Ω, the functional
+                                                                        ∞
+                                            J(x, u) = ∫                     g(x(t), u(t))dt,
+                                                                    0
+
+  defined on the set of all piecewise continuous pairs (x, u) satisfying (6), achieves
+  its minimal value of V (x 0 ) − V (x ∗ ) at every piecewise continuous solution of (6),
+  (7).
+
+  Proof. First, observe that, for all piecewise continuous (x, u) satisfying (6),
+
+        I. due to (5),
+                            T                                                                          T
+                    ∫           g(x(t), u(t))dt = V (x 0 ) − V (x(T )) + ∫                                 g V (x(t), u(t))dt;   (8)
+                        0                                                                          0
+
+       II. whenever J(x, u) < ∞, there exists a sequece of positive numbers T k ,
+           k = 1, 2, …, T k → +∞, such that g(x(T k ), u(T k )) → 0, which, according to
+           assumption (a), implies x(T k ) → x ∗ as k → ∞.
+
+  In particular, for a piecewise continuous solution (x, u) of (6), satisfying, in
+  addition, equation (7), condition (I) means
+                                T
+                        ∫           g(x(t), u(t))dt = V (x 0 ) − V (x(T )) ≤ V (x 0 ).
+                            0
+
+  Since the upper bound V (x 0 ) does not depend on T , and g(x(t), u(t)) ≥ 0 is non-
+  negative, we conclude that
+                                                            ∞
+                                                ∫               g(x(t), u(t))dt < ∞.
+                                                        0
+
+  Therefore observation (**) applies, and, for the corresponding T k ,
+                                            ∞                                              Tk
+                  J(x, u) = ∫                   g(x(t), u(t))dt = lim ∫                         g(x(t), u(t))dt
+                                        0                                       k→∞    0
+                                    = lim V (x 0 ) − V (x(T k )) = V (x 0 ) − V (x ∗ ).
+                                      k→∞
+
+  Moreover, since g is non-negative, the inequality V (x 0 ) ≥ V (x ∗ ) must hold for
+  every x 0 ∈ Ω.
+
+  To finish the proof, for an arbitrary piecewise continuous solution of (6),
+  equation (8), together with non-negativity of g V , implies
+                                                    T
+                     J(x, u) = ∫                        g(x(t), u(t))dt ≥ V (x 0 ) − V (x(T )).
+                                                0
+
+  When J(x, u) < ∞, applying this to T = T k , where T k are described in
+  observation (II), and taking the limit as k → ∞ (and x(T k ) → x ∗ ) yields
+  J(x, u) ≥ V (x 0 ) − V (x ∗ ). □
+
+
+It is possible to prove sufficiency under different assumptions, too. The particular
+assumptions here were chosen to ensure that J(x(0)) < ∞ implies that x(t) → x ∗ . As
+Sasha says, "without something like this, all sorts of counter-examples emerge."
+As a tool for verifying optimality, the HJB equations are actually surprisingly easy to
+work with: we can verify optimality for an infinite-horizon objective without doing
+any integration; we simply have to check a derivative condition on the optimal cost-
+to-go function J ∗ . Let's see this play out on the double integrator example.
+
+
+ Example 7.6 (HJB for the Double Integrator)
+ Consider the problem of regulating the double integrator (this time without input
+ limits) to the origin using a quadratic cost:
+
+                                     ℓ(x, u) = q 2 + q̇ 2 + u 2 .
+
+ I claim (without derivation) that the optimal controller for this objective is
+
+                                       π(x) = −q − √3q̇.
+
+ To convince you that this is indeed optimal, I have produced the following cost-to-
+ go function:
+
+                                  J(x) = √3q 2 + 2qq̇ + √3q̇ 2 .
+
+ Taking
+
+                            ∂J                        ∂J
+                               = 2√3q + 2q̇,               = 2q + 2√3q̇,
+                            ∂q                        ∂ q̇
+
+ we can write
+
+                        ∂J
+            ℓ(x, u) +      f(x, u) = q 2 + q̇ 2 + u 2 + (2√3q + 2q̇)q̇ + (2q + 2√3q̇)u
+                        ∂x
+ This is a convex quadratic function in u, so we can find the minimum with respect
+ to u by finding where the gradient with respect to u evaluates to zero.
+
+                          ∂            ∂J
+                            [ℓ(x, u) +    f(x, u)] = 2u + 2q + 2√3q̇.
+                         ∂u            ∂x
+
+ Setting this equal to 0 and solving for u yields:
+
+                                         u ∗ = −q − √3q̇,
+
+ thereby confirming that our policy π is in fact the minimizer. Substituting u ∗ back
+ into the HJB reveals that the right side does in fact simplify to zero. I hope you are
+ convinced!
+
+
+Note that evaluating the HJB for the time-to-go of the minimum-time problem for the
+double integrator will also reveal that the HJB is satisfied wherever that gradient
+is well-defined. This is certainly mounting evidence in support of our bang-bang
+policy being optimal, but since ∂J ∂x is not defined everywhere, it does not actually
+satisfy the requirements of the sufficiency theorem as stated above. Since cusps are
+commonplace in optimal value functions, one could say that the assumption in the
+sufficiency theorem that ∂J
+                          ∂x is defined everywhere makes our current statement very
+weak.
+
+
+7.3.2 Solving for the minimizing control
+
+We still face a few barriers to actually using the HJB in an algorithm. The first
+barrier is the minimization over u. When the action set was discrete, as in the graph
+search version, we could evaluate the one-step cost plus cost-to-go for every possible
+action, and then simply take the best. For continuous action spaces, in general we
+cannot rely on the strategy of evaluating a finite number of possible u's to find the
+minimizer.
+
+All is not lost. In the quadratic cost double integrator example above, we were able
+to solve explicitly for the minimizing u in terms of the cost-to-go. It turns out that
+this strategy will actually work for a number of the problems we're interested in,
+even when the system (which we are given) or cost function (which we are free to
+pick, but which should be expressive) gets more complicated.
+
+Recall that I've already tried to convince you that a majority of the systems of
+interest are control affine, e.g. I can write
+
+                                   f(x, u) = f 1 (x) + f 2 (x)u.
+
+We can make another simplification by restricting ourselves to running cost
+functions of the form
+
+                          ℓ(x, u) = ℓ 1 (x) + u T Ru,      R = R T ≻ 0.
+
+In my view, this is not very restrictive - many of the cost functions that I find myself
+choosing to write down can be expressed in this form. Given these assumptions, we
+can write the HJB as
+
+                                                     ∂J
+                       0 = min [ℓ 1 (x) + u T Ru +      [f 1 (x) + f 2 (x)u]].
+                             u                       ∂x
+
+Since this is a positive quadratic function in u, if the system does not have any
+constraints on u, then we can solve in closed-form for the minimizing u by taking the
+gradient of the right-hand side:
+
+                                  ∂            ∂J
+                                    = 2u T R +    f 2 (x) = 0,
+                                 ∂u            ∂x
+and setting it equal to zero to obtain
+
+                                          1              ∂J T
+                                   u ∗ = − R −1 f 2T (x)      .
+                                          2              ∂x
+If there are linear constraints on the input, such as torque limits, then more
+generally this could be solved (at any particular x) as a quadratic program.
+
+Exploiting the ability to solve for the optimal action in closed form is also nice for
+generating benchmark problems for numerical optimal control, as it can be used for
+"converse optimal control" [6].
+
+
+ Example 7.7 (Converse optimal control for a cubic
+ polynomial)
+ Consider a one-dimensional system of the form ẋ = f 1 (x) + xu, and the running cost
+ function ℓ(x, u) = x 2 + u 2 . The optimal policy is u ∗ = − 12 x ∂J
+                                                                   ∂x , leading to the HJB
+                                                                      ∗
+
+
+
+
+                                         1 2 ∂J ∗ 2 ∂J ∗
+                              0 = x2 −     x [    ] +    f 1 (x).
+                                         4     ∂x     ∂x
+
+ Choosing J ∗ (x) = x 2 , we find that this is the cost-to-go when f 1 (x) = − 12 x + 12 x 3 and
+ u ∗ = −x 2 .
+
+
+What happens in the case where our system is not control affine or if we really do
+need to specify an instantaneous cost function on u that is not simply quadratic? If
+the goal is to produce an iterative algorithm, like value iteration, then one common
+approach is to make a (positive-definite) quadratic approximation in u of the HJB,
+and updating that approximation on every iteration of the algorithm. This broad
+approach is often referred to as differential dynamic programming (c.f. [7]).
+7.3.3 Numerical solutions for J ∗
+
+The other major barrier to using the HJB in a value iteration algorithm is that the
+estimated optimal cost-to-go function, J^∗ , must somehow be represented with a
+finite set of numbers, but we don't yet know anything about the potential form it
+must take. In fact, knowing the time-to-goal solution for minimum-time problem with
+the double integrator, we see that this function might need to be non-smooth for
+even very simple dynamics and objectives.
+
+One natural way to parameterize J^∗ -- a scalar valued-function defined over the state
+space -- is to define the values on a mesh. This approach then admits algorithms
+with close ties to the relatively very advanced numerical methods used to solve other
+partial differential equations (PDEs), such as the ones that appear in finite element
+modeling or fluid dynamics. One important difference, however, is that our PDE lives
+in the dimension of the state space, while many of the mesh representations from
+the other disciplines are optimized for two or three dimensional space. Also, our
+PDE may have discontinuities (or at least discontinuous gradients) at locations in the
+state space which are not known apriori.
+
+These days, the other natural choice is to represent J ∗ using a neural network, or
+some similarly richly parameterized function approximator. This is common practice
+in reinforcement learning, which we will discuss more later in the book.
+
+Value iteration with function approximation
+If we approximate J ∗ with a finitely-parameterized function J^α∗ , with parameter
+vector α, then this immediately raises many important questions. If the true cost-
+to-go function does not live in the prescribed function class -- e.g., there does not
+exist an α which satisfies the sufficiency conditions for all x -- then we might instead
+write a cost function to match the optimality conditions as closely as possible. But
+our choice of cost function is important. Are errors in all states equally important?
+If we are balancing an Acrobot, presumably having an accurate cost-to-go in the
+vicinity of the upright condition is more important that some rarely visited state?
+Even if we can define a cost function that we like, then can we say anything about
+the convergence of our algorithm in this more general case?
+
+Let us start by considering a least-squares approximation of the value iteration
+update.
+
+Using the least squares solution in a value iteration update is sometimes referred
+to as fitted value iteration, where x k are some number of samples taken from the
+continuous space and for discrete-time systems the iterative approximate solution to
+                                                      ∞
+                              J ∗ (x 0 ) = min ∑ ℓ(x[n], u[n]),
+                                           u[⋅]
+                                                      n=0
+                          s.t. x[n + 1] = f(x[n], u[n]), x[0] = x 0
+
+becomes
+
+                           J kd = min [ℓ(x k , u) + J^α∗ (f(x k , u))],             (9)
+                                   u
+                                                                   2
+                            α ⇐ argmin α ∑ (J^α∗ (x k ) − J kd ) .                  (10)
+                                                  k
+
+Since the desired values J kd are depend on the current guess of the cost-to-go, we
+will apply this value iteration algorithm iteratively until (hopefully) we achieve some
+numerical convergence.
+
+Note that the update in (10) is not quite the same as doing least-squares optimization
+of
+                                                                               2
+                     ∑ (J^α∗ (x k ) − min [ℓ(x k , u) + J^α∗ (f(x k , u))]) ,
+                                        u
+                      k
+
+
+because in this equation α has an effect on both occurrences of J^∗ . In (10), we cut
+that dependence by taking J kd as fixed desired values; this version performs better in
+practice. In the deep reinforcement learning literature, we cut the dependence in a
+similar way by using a "target network" with the weights, β, that are updated more
+slowly than α :
+                                                                               2
+                     ∑ (J^α∗ (x k ) − min [ℓ(x k , u) + J^β∗ (f(x k , u))]) .
+                                        u
+                      k
+
+For nonlinear function approximators, the update to α in (10) is typically
+approximated by taking multiple steps of (stochastic) gradient descent.
+
+Linear function approximators
+In general, the convergence and accuracy guarantees for value iteration with
+generic function approximators are quite weak. But we do have some results for the
+special case of linear function approximators. A linear function approximator takes
+the form:
+
+                              J^α∗ (x) = ∑ α i ψ i (x) = ψ T (x)α,
+                                             i
+
+where ψ(x) is a vector of potentially nonlinear features. Common examples of
+features include polynomials, radial basis functions, or most interpolation schemes
+used on a mesh. The distinguishing feature of a linear function approximator is the
+ability to exactly solve for α in order to represent a desired function optimally, in a
+least-squares sense. For linear function approximators, this is simply:
+                                                      +
+                                         ⎡ ψ T (x 1 ) ⎤ ⎡ J 1d ⎤
+                                  α⇐                               ,
+                                             ⋮         ⋮
+                                         ⎣ T       ⎦ ⎣ d⎦
+                                          ψ (x K )    JK
+
+where the + notation refers to a Moore-Penrose pseudoinverse. One "theory of
+deep learning" argues that we can think of deep networks as linear function
+approximators (with randomly-initialized weights causing the last hidden layer to be
+a rich random basis vector, which is combined linearly into the outputs), which might
+justify how they can obtain zero training error quickly and then slowly adapt the
+features based on implicit regularization.
+
+In finite state and action settings, fitted value iteration with linear function
+approximators is known to converge to the globally optimal α ∗ [8]. [9] extends
+these results and treats the continuous state-action case. [10] gives the important
+generalization to actor-critic algorithms, which we will discuss soon. There can be
+some subtleties required for achieving convergence in practice. In the next chapter,
+we'll see why exponentially-discounted cost functions are often used help the value
+iterations converge even for infinite-horizon formulations.
+
+Value iteration on a mesh
+
+
+
+
+                                         ⎢⎥
+Imagine that we use a mesh to approximate the cost-to-go function over that state
+space with K mesh points x k . We would like to perform the value iteration update:
+
+                       ∀k, J^∗ (x k ) ⇐ min [ℓ(x k , u) + J^∗ (f(x k , u))],
+                                         u
+                                                                                   (11)
+
+but must deal with the fact that f(x k , u) might not result in a next state that is
+directly at a mesh point. Most interpolation schemes for a mesh can be written as
+some weighted combination of the values at nearby mesh points, e.g.
+                           J^∗ (x) = ∑ β i (x)J^∗ (x i ),   ∑ βi = 1
+                                       i                     i
+
+with β i the relative weight of the ith mesh point. In DRAKE we have implemented
+barycentric interpolation[11]. Taking α i = J^∗ (x i ), the cost-to-go estimate at mesh
+point i, we can see that this is precisely an important special case of fitted value
+iteration with linear function approximation. Furthermore, assuming β i (x i ) = 1, (e.g.,
+the only point contributing to the interpolation at a mesh point is the value at the
+mesh point itself), the update in Eq. (11) is precisely the least-squares update (and it
+achieves zero error). This is the representation used in the value iteration examples
+that you've already experimented with above.
+
+Neural fitted value iteration
+Of course the most popular function approximators today are based on neural
+networks. In these much more general approximators, we cannot solve the least-
+squares update (10) exactly, but instead attempt to minimize the loss function: with a
+few steps of (stochastic) gradient descent on each iteration. In practice, we can use
+any of the standard optimizers (the examples below uses Adam[12] as the default).
+
+What sort of neural architectures work best for value iteration in robotics? AlphaGo
+famously used convolutional networks[13]; here they could represent the state of the
+board as an image and the some notion of translational equivariance makes sense.
+But in "deep" reinforcement learning for robotics, when the input to the network is
+a state vector, then the standard choice is to use a simple multi-layered perceptron
+like the one I've used in the examples below. For rotational coordinates, instead of
+passing in θ directly, we typically pass in both sin θ and cos θ.
+
+When it comes to neural network software, I'll mostly use PyTorch throughout
+these notes. But for small problems (with small neural nets and modest batch
+sizes during training) like the ones we'll consider here, the cost of going back and
+forth to PyTorch and especially the GPU outweighs most of the benefits. I've also
+implemented a simple CPU-based MultilayerPerceptron in DRAKE, which can be
+used directly in the Systems framework, and will use it when it makes sense. My
+goal is to provide examples of both approaches so that you can pick and choose.
+
+
+ Example 7.8 (Neural Fitted Value Iteration)
+ Let us try reproducing our double-integrator value iteration examples using neural
+ networks:
+
+
+
+ Example 7.9 (Continuous Neural Fitted Value Iteration)
+
+This is nice work on continuous neural fitted value iteration in [14]. [15] has some
+of the most complete and convincing HJB solutions with neural networks that I have
+seen recently, and recommends a number of architectural and optimization training
+tweaks which could make a significant difference.
+
+Continuous-time systems
+For solutions to systems with continuous-time dynamics, I have to uncover one of
+the details that I've so far been hiding to keep the notation simpler. Let us consider
+a problem with a finite-horizon:
+                                             N
+                                     min ∑ ℓ(x[n], u[n]),
+                                      u[⋅]
+                                             n=0
+                           s.t. x[n + 1] = f(x[n], u[n]), x[0] = x 0
+
+When the horizon is finite, the optimal cost-to-go and the optimal policy, in general,
+can depend on time (if the post office closes at 5pm, then your actions at 4:55pm
+might be very different than your actions at 4pm).
+
+The way that we compute this is by solving the time-varying cost-to-go function
+backwards in time:
+
+                                       J ∗ (x, N) = min ℓ(x, u)
+                                                     u
+                       J ∗ (x, n − 1) = min [ℓ(x, u) + J ∗ (f(x, u), n)].
+                                             u
+
+Even in the infinite-horizon setting, one can actually understand the convergence of
+the value iteration update as solving this time-varying cost-to-go backwards in time
+until it reaches a steady-state solution (the infinite-horizon solution). This is one way
+to see why value iteration only converges if the optimal cost-to-go is bounded.
+
+Now let's consider the continuous-time version. Again, we have a time-varying cost-
+to-go, J ∗ (x, t). Now
+
+                                     dJ ∗   ∂J ∗           ∂J ∗
+                                          =      f(x, u) +      ,
+                                      dt    ∂x              ∂t
+and our sufficiency condition is
+
+                                                  ∂J ∗           ∂J ∗
+                         0 = min [ℓ(x, u) +            f(x, u) +      ].
+                                 u                ∂x              ∂t
+
+But since ∂J
+           ∂t doesn't depend on u, we can pull it out of the min and write the (true)
+             ∗
+
+
+
+HJB:
+
+                               ∂J ∗                  ∂J ∗
+                           −        = min [ℓ(x, u) +      f(x, u)].
+                                ∂t     u             ∂x
+
+The standard numerical recipe [16] for solving this is to approximate J^∗ (x, t) on
+a mesh and then integrate the equations backwards in time (until convergence,
+if the goal is to find the infinite-horizon solution). If, for mesh point x i we have
+α i (t) = J^∗ (x i , t), then:
+
+                                                         ∂J ∗ (x i , t)
+                       −α̇ i (t) = min [ℓ(x i , u) +                    f(x i , u)],
+                                      u                      ∂x
+
+where the partial derivative is estimated with a suitable finite-difference
+approximation on the mesh and often some "viscosity" terms are added to the right-
+hand side to provide additional numerical robustness; see the Lax-Friedrichs scheme
+[16] (section 5.3.1) for an example.
+
+Probably most visible and consistent campaign using numerical HJB solutions in
+applied control (at least in robotics) has come from Claire Tomlin's group at
+Berkeley. Their work leverages Ian Mitchell's Level Set Toolbox, which solves the
+Hamilton-Jacobi PDEs on a Cartesian mesh using the technique cartooned above,
+and even includes the minimum-time problem for the double integrator as a tutorial
+example[17].
+
+
+7.4 EXTENSIONS
+There are many many nice extensions to the basic formulations that we've presented
+so far. I'll try to list a few of the most important ones here. I've also had a number
+of students in this course explore very interesting extensions; for example [18]
+looked at imposing a low-rank structure on the (discrete-state) value function using
+ideas from matrix completion to obtain good estimates despite updating only a small
+fraction of the states.
+7.4.1 Discounted and average cost formulations
+
+Throughout this chapter, we have focused primarily on minimizing an infinite-
+horizon sum of running costs. Whenever you write an infinite sum (or integral), one
+should immediately question whether that sum converges to a finite value. For many
+control problems, it does -- for instance, if we set the cost to be zero at the goal
+and the controller can drive the system to the goal in finite time, or exponentially
+at a rate that is faster than cost is accrued. However, once we enter the realm of
+approximate optimal control, we can run into problems. For instance, if we form a
+discrete state and action approximation of the dynamics, it may not be possible for
+the discretized system to arrive exactly at the zero-cost goal.
+
+A common way to protect oneself from this is to add an exponential discount factor
+to the integral cost. This is a natural choice since it preserves the recursive structure
+of the Bellman equation. In discrete time, it takes the form
+                                               ∞
+                                    min ∑ γ n ℓ(x[n], u[n]),
+                                    u[⋅]
+                                           n=0
+
+which leads to the Bellman equation
+
+                           J ∗ (x) = min [ℓ(x, x) + γJ ∗ (f(x, u)].
+                                           u
+
+In continuous time we have[19]
+                                               ∞         t
+                               min(⋅) ∫               e − τ ℓ(x(t), u(t))dt,
+                                u          0
+
+which leads to the corresponding HJB:
+
+                          1 ∗                      ∂J ∗
+                            J (x) = min [ℓ(x, u) +      f(x, u)].
+                          τ          u             ∂x
+
+A word of warning: this discount factor does change the optimal policy; and it is
+not without its pitfalls. We'll work out a specific case of the discounted cost for the
+LQR problem, and see that the discounted controller is exactly a controller which
+assumes that the plant is more stable than it actually is. It is possible to find an
+optimal controller for the discounted cost that results in an unstable controller.
+
+A more robust alternative is to consider an average-cost formulations... (details
+coming soon!)
+
+
+7.4.2 Stochastic control for finite MDPs
+
+One of the most amazing features of the dynamic programming, additive cost
+approach to optimal control is the relative ease with which it extends to optimizing
+stochastic systems.
+
+For discrete systems, we can generalize our dynamics on a graph by adding action-
+dependent transition probabilities to the edges. This new dynamical system is known
+as a Markov Decision Process (MDP), and we write the dynamics completely in terms
+of the transition probabilities
+
+                            Pr(s[n + 1] = s ′ |s[n] = s, a[n] = a).
+
+For discrete systems, this is simply a big lookup table. The cost that we incur for
+any execution of system is now a random variable, and so we formulate the goal of
+control as optimizing the expected cost, e.g.
+                                                             ∞
+                           J ∗ (s[0]) = min E [∑ ℓ(s[n], a[n])].                     (12)
+                                               a[⋅]
+                                                             n=0
+Note that there are many other potential objectives, such as minimizing the worst-
+case error, but the expected cost is special because it preserves the dynamic
+programming recursion:
+
+
+            J ∗ (s) = min E [ℓ(s, a) + J ∗ (s ′ )] = min [ℓ(s, a) + ∑ Pr(s ′ |s, a)J ∗ (s ′ )].
+                       a                              a
+                                                                      s′
+
+Remarkably, if we use these optimality conditions to construct our value iteration
+algorithm
+
+                            ^ ⇐ min [ℓ(s, a) + ∑ Pr(s ′ |s, a)J(s
+                            J(s)                              ^ ′ )],
+                                       a
+                                                          s′
+
+then this algorithm has the same strong convergence guarantees of its counterpart
+for deterministic systems. And it is essentially no more expensive to compute!
+
+We will continue to develop a much more general toolkit for for stochastic and robust
+control later in the notes.
+
+Stochastic interpretation of deterministic, continuous-
+state value iteration
+There is a particularly nice observation to be made here. Let's assume that we have
+discrete control inputs and discrete-time dynamics, but a continuous state space.
+Recall the fitted value iteration on a mesh algorithm described above. In fact, the
+resulting update is exactly the same as if we treated the system as a discrete state
+MDP with β i representing the probability of transitioning to state x i ! This sheds
+some light on the impact of discretization on the solutions -- discretization error here
+will cause a sort of diffusion corresponding to the probability of spreading across
+neighboring nodes.
+
+
+7.4.3 Linear Programming Dynamic Programming
+
+For discrete MDPs, value iteration is a magical algorithm because it is simple, but
+known to converge to the global optimal, J ∗ . However, other important algorithms
+are known; one of the most important is a solution approach using linear
+programming. This formulation provides an alternative view, but may also be more
+generalizable and even more efficient for some instances of the problem.
+
+Recall the optimality conditions from Eq. (1). If we describe the cost-to-go function
+as a vector, J i = J(s i ), then these optimality conditions can be rewritten in vector
+form as
+
+                                       J = min [ℓ(a) + T(a)J],                                    (13)
+                                               a
+
+where ℓ i (a) = ℓ(s i , a) is the cost vector, and T i,j (a) = Pr(s j |s i , a) is the transition
+probability matrix. Let us take J as the vector of decision variables, and replace Eq.
+(13) with the constraints:
+
+                                           ∀a, J ≤ ℓ(a) + T(a)J.                                  (14)
+
+Clearly, for finite a, this is finite list of linear constraints, and for any vector J
+ satisfying these constraints we have J ≤ J ∗ (elementwise). Now write the linear
+program:
+
+                                         maximize J c T J,
+                                 subject to ∀a, J ≤ ℓ(a) + T(a)J,
+
+where c is any positive vector. The solution to this problem is J = J ∗ .
+
+Perhaps even more interesting is that this approach can be generalized to linear
+function approximators. Taking a vector form of my notation above, now we have a
+matrix of features with Ψ i,j = ψ Tj (x i ) and we can write the LP
+
+                                   maximize α c T Ψα,                                            (15)
+                          subject to ∀a, Ψα ≤ ℓ(a) + T(a)Ψα.                                     (16)
+
+This time the solution is not necessarily optimal, because Ψα ∗ only approximates J ∗
+, and the relative values of the elements of c (called the "state-relevance weights")
+can determine the relative tightness of the approximation for different features [20].
+
+
+7.4.4 Sums-of-Squares Dynamic Programming
+
+There are some cases where the linear programming approach to dynamic
+programming can be extended to continuous states and actions, with strong
+guarantees. This approach follows naturally from our study of Lyapunov functions in
+an upcoming chapter, and builds on the computational tools we develop there. Feel
+free to skip ahead.
+
+
+7.5 EXERCISES
+
+Exercise 7.1 (Discounting and the Convergence of Value
+Iteration)
+ Let's consider the discrete time, state, and action version of value iteration:
+
+                          J^∗ (s i ) ⇐ min [ℓ(s i , a) + J^∗ (f(s i , a))],                    (17)
+                                      a∈A
+
+ which finds the       optimal     policy     for    the     infinite     horizon   cost   function
+ ∑∞
+  n=0 ℓ(s[n], a[n]).
+
+
+      a. If J ∗ is the true optimal cost-to-go, show that any solution J^∗ = J ∗ + c
+         , where c is any constant scalar, is a fixed point of this value iteration
+         update.
+      b. Is the controller still optimal, even if the estimated cost-to-go function is
+         off by a constant factor?
+
+ Surprisingly, adding a discount factor can help with this. Consider the infinite-
+ horizon discounted cost: ∑ ∞
+                            n=0 γ ℓ(s[n], a[n]), where 0 < γ ≤ 1 is the discount factor.
+                                 n
+
+ The corresponding value iteration update is
+
+                         J^∗ (s i ) ⇐ min [ℓ(s i , a) + γJ^∗ (f(s i , a))].                    (18)
+                                      a∈A
+
+ For simplicity, assume that there exists a state s i that is a zero-cost fixed point
+ under the optimal policy; e.g. ℓ(s i , π ∗ (s i )) = 0 and f(s i , π ∗ (s i )) = s i .
+
+       c. Is J^∗ = J ∗ + c still a fixed point of the value iteration update when γ < 1?
+          Show your work.
+Exercise 7.2 (Choosing a Cost Function)
+
+
+
+
+       Figure 7.8 - Autonomous car moving at velocity v on a straight road.
+
+ The figure above shows an autonomous car moving at constant velocity v > 0 on
+ a straight road. Let x be the (longitudinal) position of the car along the road, y its
+ (transversal) distance from the centerline, and θ the angle between the centerline
+ and the direction of motion. The only control action is the steering velocity u,
+ which is constrained in the interval [u min , u max ] (where u min < 0 and u max > 0). We
+ describe the car dynamics with the simple kinematic model
+
+                                                ẋ = v cos θ,
+                                                ẏ = v sin θ,
+                                                θ˙ = u.
+
+ Let x = [x, y, θ] T be the state vector. To optimize the car trajectory we consider a
+ quadratic objective function
+                                       ∞
+                             J=∫           [x T (t)Qx(t) + Ru 2 (t)]dt,
+                                   0
+
+ where Q is a constant positive-semidefinite (hence symmetric) matrix and R is a
+ constant nonnegative scalar (note that R = 0 is allowed here).
+
+      a. Suppose our only goal is to keep the distance y between the car and
+         the centerline as small as possible, as fast as possible, without worrying
+         about anything else. What would be your choice for Q and R?
+      b. How would the behavior of the car change if you were to multiply
+         the weights Q and R from the previous point by an arbitrary positive
+         coefficient α?
+      c. The cost function from point (a) might easily lead to excessively sharp
+         turns. Which entry of Q or R would you increase to mitigate this issue?
+      d. Country roads are more slippery on the sides than in the center. Is this
+         class of objective functions (quadratic objectives) rich enough to include
+         a penalty on sharp turns that increases with the distance of the car from
+         the centerline?
+      e. With this dynamics model and this objective function, would you ever
+         choose a weight matrix Q which is strictly positive definite (independent
+         of the task you want the car to accomplish)? Why?
+
+
+
+Exercise 7.3 (Ill-Posed Optimal Control Problem)
+ In this exercise we will see how seemingly simple cost functions can give
+ surprising results. Consider the single-integrator system ẋ = u with initial state
+ x(0) = 0. We would like to find the control signal u(t) that minimizes the seemingly
+ innocuous cost function
+                                           T
+                              J=∫              x 2 (t) + (u 2 (t) − 1) 2 dt,
+                                       0
+ with T finite. To this end, we consider a square-wave control parameterized by
+ τ > 0:
+
+                 u τ (t) = {1    if   t ∈ [0, τ) ∪ [3τ, 5τ) ∪ [7τ, 9τ) ∪ ⋯ .
+                            −1   if   t ∈ [τ, 3τ) ∪ [5τ, 7τ) ∪ [9τ, 11τ) ∪ ⋯
+
+      a. What are the states x and the inputs u for which the running cost
+
+                                        ℓ(x, u) = x 2 + (u 2 − 1) 2
+
+         is equal to zero?
+      b. Consider now two control signals u τ1 (t) and u τ2 (t), with τ 1 = τ 2 /2. Which
+         one of the two incurs the lower cost J ? (Hint: start by sketching how the
+         system state x(t) evolves under these two control signals.)
+      c. What happens to the cost J when τ gets smaller and smaller? What does
+         the optimal control signal look like? Could you implement it with a finite-
+         bandwidth controller?
+
+
+
+Exercise 7.4 (A Linear System with Quadratic Cost)
+ Consider the scalar control differential equation
+
+                                            ẋ = x + u,
+
+ and the infinite horizon cost function
+                                            ∞
+                                 J=∫            [3x 2 (t) + u 2 (t)]dt.
+                                        0
+
+ As we will see in the chapter on linear-quadratic regulation, the optimal cost-to-
+ go for a problem of this kind assumes the form J ∗ = Sx 2 . It is not hard to see that
+ this, in turn, implies that the optimal controller has the form u ∗ = −Kx.
+
+      a. Imagine that you plugged the expression J ∗ = Sx 2 in the HJB equations
+         for this problem, you solved them for S , and you got S ≤ 0. Would this
+         result ring any alarm bells? Explain your answer.
+      b. Use the HJB sufficiency theorem to derive the optimal values of S and K
+         .
+      c. Working with digital controllers, we typically have to sample the
+         dynamics of our systems, and approximate them with discrete-time
+         models. Let us introduce a time step h > 0 and discretize the dynamics
+         as
+
+                                      x[n + 1] − x[n]
+                                                      = x[n] + u[n],
+                                            h
+          and the objective as
+                                                 ∞
+                                            h ∑(3x 2 [n] + u 2 [n]).
+                                                n=0
+
+          One of the following expressions is the correct cost-to-go J h∗ (x) for this
+          discretized problem. Can you identify it without solving the discrete-
+          time HJB equation? Explain your answer.
+                 i. J h∗ (x) = S h x 4 with S h = 3 + h + √6h 2 .
+                ii. J h∗ (x) = S h x 2 with S h = 1 + 2h + 2√h 2 + h + 1.
+               iii. J h∗ (x) = S h x 2 with S h = 3 + 2h 2 + √h 2 + h + 2.
+Exercise 7.5            (Value            Iteration                 for       Minimum-Time
+Problems)
+ In this exercise we analyze the performance of the value-iteration algorithm,
+ considering its application to the minimum time problem for the double
+ integrator. , you will find everything you need for this analysis. Take the time to
+ go through the notebook and understand the code in it, then answer the following
+ questions.
+
+      a. At the end of the notebook section "Performance of the Value-Iteration
+         Policy", we plot the state trajectory of the double integrator in closed
+         loop with the value-iteration policy, as well as the resulting control
+         signal.
+                i. Does the state-space trajectory follow the theoretically-optimal
+                   quadratic arcs we have seen in the example?
+               ii. Is the control policy we get from value iteration a bang-bang
+                   policy? In other words, does the control signal take values in
+                   the set {−1, 0, 1} exclusively?
+              iii. Explain in a couple of sentences, what is the reason for this
+                   behavior.
+      b. In the "Value Iteration Algorithm" section of the notebook, increase the
+         number of knot points on the q and the q̇ axes to refine the state-space
+         mesh used in the value iteration. Does this fix the issues you have seen
+         in point (a)?
+      c. In the final section of the notebook, implement the theoretically-optimal
+         control policy from the example, and use the plots to verify that the
+         closed-loop system behaves as expected.
+
+
+
+Exercise 7.6 (Linear Program for Dynamic Programming)
+ In this exercise we solve the dynamic programming using a linear program,
+ considering its application to the grid world. , you will write a linear program for
+ solving the optimal cost-to-go in the grid world.
+
+
+
+Exercise 7.7 (Continuous Fitted Value Iteration for
+Pendulum Swingup)
+ In this excercise we will implement value iteration for a continuous time system
+ with continuous actions and states. We will achieve by training a neural network
+ to approximate our value function. You will work exclusively in to implement the
+ algorithms described in the Continuous Dynamic Programming section.
+
+
+
+Exercise 7.8 (Ordering of the Value Iteration Updates)
+ The batched Bellman update used in batched value iteration is as follows:
+
+                     ∀i ∈ |S|   J^∗ (s i ) ← min[l(s i , a) + J^∗ (f(s i , a))]
+                                             a∈A
+
+ The batched Bellman update consists of |S| individual Bellman updates on each
+ iteration of the algorithm. Throughout this problem, we use the following goal
+ reaching cost:
+
+                                l(s i , a) = {0    if s i = s 5 }
+                                              1            else
+
+      a. Suppose we represent our dynamics with a graph G = (V , E) where
+       the vertices represent the states and edges represent the available
+       actions/state transitions. Calculate the batched value iteration tables
+       until convergence for the following directed acyclic graph (DAG), and
+       calculate the total number of individual Bellman updates. Note: You do
+       not need to include the updates required to check convergence.
+
+
+
+
+   b. Suppose we are performing asynchronous value iteration with a hand-
+      specified update order. Produce the update order for the above graph
+      that minimizes the number of individual Bellman updates till
+      convergence, and calculate the total number of individual updates. Note:
+      You do not need to include the updates required to check convergence.
+   c. Generalize the update order in part (b) to arbitrary DAGs with a single
+      start node and single goal node by defining the set of states to be
+      updated at iteration n + 1 in terms of the set of states that were updated
+      at iteration n. Note: Describe the update sequence iteratively in terms
+      of sets of states instead of individual states (as defined by asynchronous
+      VI) because this simplifies the description of the update sequence.
+   d. Suppose we extend the class of dynamics graphs in part c) to allow
+      cycles. Take an instance of this class of graphs and apply value iteration
+      to get an optimal value function. Can an optimal policy associated with
+      this value function contain a cycle? Explain your answer.
+   e. (Optional, ungraded) Suppose we are uniformly sampling states under
+      asynchronous value iteration (updating each i one at a time in a random
+      order). What is the probability that asynchronous value iteration
+      converges with less total Bellman updates than batched value iteration?
+
+
+
+
+REFERENCES
+  1. Dimitri P. Bertsekas, "Dynamic Programming and Optimal Control", Athena
+     Scientific , 2000.
+
+  2. Richard S. Sutton and Andrew G. Barto, "Reinforcement Learning: An
+     Introduction", MIT Press , 2018.
+
+  3. Dimitri P. Bertsekas and John N. Tsitsiklis, "Neuro-Dynamic Programming",
+     Athena Scientific , October, 1996.
+
+  4. Richard S. Sutton and Andrew G. Barto, "Reinforcement Learning: An
+     Introduction", MIT Press , 1998.
+
+  5. Dimitri P. Bertsekas, "Dynamic Programming \& Optimal Control", Athena
+     Scientific , vol. I and II, May 1, 2005.
+
+  6. John Doyle and James A Primbs and Benjamin Shapiro and Vesna Nevistic,
+     "Nonlinear games: examples and counterexamples", Proceedings of 35th
+     IEEE Conference on Decision and Control , vol. 4, pp. 3915--3920, 1996.
+    7. David H. Jacobson and David Q. Mayne, "Differential Dynamic
+       Programming", American Elsevier Publishing Company, Inc. , 1970.
+
+    8. John Tsitsiklis and Ben Van Roy, "An Analysis of Temporal-Difference
+       Learning with Function Approximation", IEEE Transactions on Automatic
+       Control, vol. 42, no. 5, pp. 674-690, May, 1997.
+
+    9. R\'{e}mi Munos and Csaba Szepesv\'{a}ri, "Finite-Time Bounds for Fitted
+       Value Iteration", J. Mach. Learn. Res., vol. 9, pp. 815--857, June, 2008.
+
+   10. V. R. Konda and J. N. Tsitsiklis, "Actor-Critic Algorithms", SIAM Journal on
+       Control and Optimization, vol. 42, no. 4, pp. 1143-1166, 2003.
+
+   11. Remi Munos and Andrew Moore, "Barycentric Interpolators for Continuous
+       Space and Time Reinforcement Learning", Advances in Neural Information
+       Processing Systems , vol. 11, pp. 1024--1030, 1998.
+
+   12. Diederik P Kingma and Jimmy Ba, "Adam: A method for stochastic
+       optimization", arXiv preprint arXiv:1412.6980, 2014.
+
+   13. David Silver and Aja Huang and Chris J Maddison and Arthur Guez and
+       Laurent Sifre and George Van Den Driessche and Julian Schrittwieser and
+       Ioannis Antonoglou and Veda Panneershelvam and Marc Lanctot and
+       others, "Mastering the game of Go with deep neural networks and tree
+       search", nature, vol. 529, no. 7587, pp. 484--489, 2016.
+
+   14. Michael Lutter and Shie Mannor and Jan Peters and Dieter Fox and
+       Animesh Garg, "Value Iteration in Continuous Actions, States and Time",
+       International Conference on Machine Learning , pp. 7224--7234, 2021.
+
+   15. Somil Bansal and Claire J Tomlin, "Deepreach: A deep learning approach
+       to high-dimensional reachability", 2021 IEEE International Conference on
+       Robotics and Automation (ICRA) , pp. 1817--1824, 2021.
+
+   16. Stanley Osher and Ronald Fedkiw, "Level Set Methods and Dynamic
+       Implicit Surfaces", Springer , 2003.
+
+   17. Ian M. Mitchell and Jeremy A. Templeton, "A Toolbox of {H}amilton-
+       {J}acobi Solvers for Analysis of Nondeterministic Continuous and Hybrid
+       Systems", Proceedings of Hybrid Systems Computation and Control ,
+       March, 2005.
+
+   18. Yuzhe Yang and Guo Zhang and Zhi Xu and Dina Katabi, "Harnessing
+       Structures for Value-Based Planning and Reinforcement Learning",
+       International Conference on Learning Representations , 2020.
+
+   19. Doya and K., "Reinforcement Learning in Continuous Time and Space",
+       Neural Computation, vol. 12, no. 1, pp. 219-245, January, 2000.
+
+   20. Daniela Pucci de Farias, "The Linear Programming Approach to
+       Approximate Dynamic Programming: Theory and Application", PhD thesis,
+       Stanford University, June, 2002.
+
+
+Previous Chapter                Table of contents                    Next Chapter
+Accessibility                                               © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for             Walking,           Running,         Swimming,            Flying,   and
+Manipulation
+
+Russ Tedrake
+
+                                                    © Russ Tedrake, 2024
+                                                 Last modified 2024-3-24.
+              How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                          Table of contents                          Next Chapter
+
+
+

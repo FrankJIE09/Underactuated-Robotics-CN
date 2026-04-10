@@ -1,0 +1,801 @@
+
+\section*{轨迹优化}
+
+我认为最优控制是一个强大的框架，它可以通过简单的目标函数来指定复杂的行为，让系统的动力学和约束来塑造得到的反馈控制器（反之亦然！）。但到目前为止，我们提供的计算工具在某些重要方面还存在局限。涉及在状态空间上放置网格的动态规划数值方法无法很好地扩展到状态维度超过四或五的系统。围绕标称工作点（或轨迹）进行线性化使我们能够求解非常高维系统的局部最优控制策略（例如使用LQR），但所得控制器的有效性仅限于线性化能够很好地近似非线性动力学的状态空间区域。上一章中的李雅普诺夫分析计算工具可以提供一种有效的方法来计算这些区域的估计，并且平方和动态规划方法仍处于早期阶段。我们尚未提供针对高维系统近似最优控制的主流计算工具，这些工具要能超越围绕目标的线性化。这正是本章的目标。
+
+为了扩展到高维系统，我们将构建一个更简单版本的优化问题。在本章中，我们不再尝试求解整个状态空间的最优反馈控制器，而是尝试找到仅对单个初始条件有效的最优控制解。这个解可以表示为轨迹$x(t), u(t)$，通常定义在有限时间区间内，而不是表示为反馈控制函数。
+
+
+\section{问题表述}
+
+给定状态空间模型$\dot{x} = f(x, u)$、初始条件$x_0$以及定义在有限区间$t \in [t_0, t_f]$上的输入轨迹$u(t)$，我们可以向前模拟动力学以获得同一区间上的$x(t)$。我们将使用标准的加性成本最优控制目标来定义执行该轨迹的长期（有限时域）成本：
+\begin{equation}
+    J_{u(\cdot)}(x_0) = \ell_f(x(t_f)) + \int_{t_0}^{t_f} \ell(x(t), u(t))dt.
+\end{equation}
+
+$\ell_f$是终端成本，在轨迹末端进行评估，这是我们迄今为止关注的无限时域公式中所没有的。我们将轨迹优化问题写成：
+\begin{align}
+    \min_{u(\cdot)} \quad & \ell_f(x(t_f)) + \int_{t_0}^{t_f} \ell(x(t), u(t))dt \\
+    \text{subject to} \quad & \dot{x}(t) = f(x(t), u(t)), \quad \forall t \in [t_0, t_f] \\
+    & x(t_0) = x_0.
+\end{align}
+
+许多轨迹优化问题还将包括额外的约束，例如避障（例如，约束是机器人几何体与障碍物之间的有符号距离保持正值）或输入限制（例如$u_{\min} \leq u \leq u_{\max}$）。约束可以针对所有时间或轨迹的某个子集定义。
+
+如上所写，优化是针对连续轨迹进行的。为了将其表述为数值优化，我们必须用有限个数字对其进行参数化。也许并不奇怪，有许多不同的方式可以写下这种参数化，在结果的速度、鲁棒性和准确性方面具有各种不同的特性。我们将在下面概述几个最流行的方法；有关更多细节，我推荐\cite{betts1998survey, betts2001practical}。
+
+值得将这个参数化问题与我们连续动态规划算法面临的问题进行对比。对于轨迹优化，我们只需要在一维（时间）中进行有限维参数化，而在基于网格的值迭代算法中，我们必须在状态空间的维度中进行工作。我们的基于网格的离散化随状态维度呈指数缩放，导致难以处理的数值误差。仅在一个维度（时间）上进行离散化是根本不同的。关于微分方程在时间上的离散化解，我们了解相对更多，包括关于误差控制积分的工作。轨迹参数化所需的参数数量随状态维度线性缩放，而不是像基于网格的值迭代那样呈指数增长。
+
+
+\section{线性系统的凸表述}
+
+让我们首先考虑线性系统的情况。事实上，如果我们从离散时间状态空间模型$x[n+1] = Ax[n] + Bu[n]$开始，我们甚至可以推迟如何最好地离散化连续时间问题的问题。有几种不同的方式可以将这个优化问题"转录"成具体的数学程序。
+
+
+\subsection{直接转录}
+
+例如，让我们首先将$u[\cdot]$和$x[\cdot]$都写成决策变量。然后我们可以写成：
+\begin{align}
+    \min_{x[\cdot],u[\cdot]} \quad & \ell_f(x[N]) + \sum_{n=0}^{N-1} \ell(x[n], u[n]) \\
+    \text{subject to} \quad & x[n+1] = Ax[n] + Bu[n], \quad \forall n \in [0, N-1] \\
+    & x[0] = x_0 \\
+    & + \text{额外的约束}.
+\end{align}
+
+我们将这种建模选择——将$x[\cdot]$添加为决策变量并将离散动力学建模为显式约束——称为"直接转录"。重要的是，对于线性系统，动力学约束在这些决策变量中是线性约束。因此，如果我们可以将额外的约束限制为线性不等式约束，并将目标函数限制为在$x$和$u$中是线性/二次的，那么得到的轨迹优化就是凸优化（具体地，根据目标的不同是线性规划或二次规划）。我们可以在相当大的规模上可靠地将这些问题求解到全局最优；如今，在高速反馈控制器中在线求解这些优化是很常见的。
+
+
+\begin{example}[双重积分器的轨迹优化]
+
+我们已经使用值迭代研究了一些双重积分器的最优控制问题。对于其中一个——没有输入约束的二次目标——我们现在知道可以使用LQR"精确"地求解这个问题。但我们尚未为最小时间问题提供令人满意的数值解，也未解决有约束的LQR问题。
+
+在轨迹公式中，我们可以为离散时间双重积分器精确地求解这些问题，并且对连续时间双重积分器具有更好的准确性。花点时间欣赏这一点！bang-bang策略和成本-去函数是状态的非平凡函数；使用凸优化来评估它们是相当令人满意的！当然，限制是我们一次只针对一个初始条件求解它们。
+\end{example}
+
+
+如果你以前没有学习过凸优化，你可能会对这个框架的建模能力感到惊讶。例如，考虑形式为目标函数：
+\begin{equation}
+    \ell(x, u) = |x| + |u|.
+\end{equation}
+
+这可以表述为线性规划。为此，添加额外的决策变量$s_x[\cdot]$和$s_u[\cdot]$——这些通常被称为松弛变量——并写成：
+\begin{equation}
+    \min_{x,u,s_x,s_u} \sum_n s_x[n] + s_u[n], \quad \text{s.t.} \quad s_x[n] \geq x[n], \quad s_x[n] \geq -x[n], \quad \ldots
+\end{equation}
+
+凸优化领域充满了这样的技巧。了解和识别它们是（优化）行业的技能。但也有很多相关约束无法通过任何技巧转化为凸约束（在原始坐标中）。一个重要例子是避障。想象一辆必须决定是向左还是向右绕过障碍物的车辆。这在$x$中代表了一个根本性的非凸约束；我们将在下面讨论使用非凸优化进行轨迹优化的含义。
+
+
+\subsection{直接打靶}
+
+细心的读者可能已经注意到，将$x[\cdot]$添加为决策变量并不严格必要。如果我们知道$x[0]$并且我们知道$u[\cdot]$，那么我们应该能够使用前向模拟来求解$x[n]$。对于我们的离散时间线性系统，这特别好：
+\begin{align}
+    x[1] &= Ax[0] + Bu[0] \\
+    x[2] &= A(Ax[0] + Bu[0]) + Bu[1] \\
+    x[n] &= A^n x[0] + \sum_{k=0}^{n-1} A^{n-1-k}Bu[k].
+\end{align}
+
+此外，解在$u[\cdot]$中仍然是线性的。这太神奇了……我们可以去掉一堆决策变量，并将一个约束优化问题转化为一个无约束优化问题（假设我们没有任何其他约束）。这种方法——使用$u[\cdot]$但不使用$x[\cdot]$作为决策变量，并使用前向模拟来获得$x[n]$——被称为直接打靶转录。对于具有在$x$和$u$中线性/二次目标的线性系统，它仍然是凸优化，并且比直接转录具有更少的决策变量和约束。
+
+
+\subsection{计算考量}
+
+那么直接打靶是否比直接转录方法更好呢？我认为不是。有几个潜在的原因可能让人更喜欢直接转录：
+
+\begin{itemize}
+    \item \textbf{数值条件}. 打靶涉及计算$A^n$，对于可能很大的$n$，这可能导致约束中系数值的大范围。这个问题有时被称为"尾巴摇狗"，或在非常深的神经网络中称为"梯度消失"和/或"梯度爆炸"。在轨迹优化中，这不仅仅是打靶转录的人为产物，而是我们构建的问题的一个真实属性：控制输入$u[0]$确实比控制输入$u[N-1]$有更多机会对总成本产生大的影响。直接转录方法通过将这一效应分散到大量平衡良好的约束中来对抗数值问题。
+    
+    \item \textbf{添加状态约束}. 将$x[n]$作为显式决策变量使得添加额外的状态约束非常容易/自然；求解器有效地重用每个约束的$A^n$计算。在打靶中，必须为每个新约束展开这些项。
+    
+    \item \textbf{并行化}. 对于更大的问题，评估约束可能是一个实质性的成本。在直接转录中，可以并行评估动力学/约束（因为每次迭代都以给定的$x[n]$开始），而打靶更根本地是一个串行操作。
+\end{itemize}
+
+对于线性凸问题，求解器足够成熟，这些差异通常不会有太大影响。对于非线性优化问题，差异可能是实质性的。如果你查看主流机器人学中的轨迹优化论文，你会看到直接转录和直接打靶方法都被使用。（过去你可以仅通过他们使用的转录来猜测哪个研究实验室写的论文！）
+
+还值得注意的是，直接转录产生的问题具有重要且可利用的"带状"稀疏模式——大多数约束只涉及少量变量。这实际上与我们在Riccati方程中利用的模式相同。由于这些方法在实际应用中的重要性，许多专门的求解器已经被编写来显式地利用这种稀疏性（例如\cite{wang2009fast, dellaert2012factor}）。
+
+在实践中，选择直接转录还是直接打靶取决于具体问题的特性。对于具有复杂状态约束的问题（如机器人避障或运动学限制），直接转录通常是更好的选择，因为它允许直接对这些约束进行建模。另一方面，对于无约束或仅有简单输入约束的问题，直接打靶可能提供更高效的求解，特别是在不需要高精度状态轨迹的情况下。
+
+近年来，随着稀疏线性代数求解器和非线性优化算法的进步，直接转录方法在高维系统中的应用越来越广泛。特别是，基于内点法的求解器如IPOPT能够有效处理大规模稀疏约束，使得直接转录方法能够应用于以前难以处理的复杂系统，如人形机器人全身运动规划或复杂机械系统的轨迹优化。
+
+
+\subsection{连续时间}
+
+如果我们希望求解问题的连续时间版本，那么我们可以离散化时间并使用上述公式。最重要的决策是离散化/数值积分方案的选择。对于线性系统，如果我们假设控制输入在每个时间步长保持恒定（即零阶保持），那么我们可以完美地积分动力学：
+\begin{equation}
+    x[n+1] = x[n] + \int_{t_n}^{t_n+h}[Ax(t) + Bu[n]]dt = e^{Ah}x[n] + A^{-1}(e^{Ah} - I)Bu[n],
+\end{equation}
+
+这是简单情况（当$A$可逆时）。矩阵指数$e^{Ah}$的计算可以使用各种数值方法，如Padé近似或特征值分解，这些方法在大多数科学计算库中都有高效实现。
+
+但一般来说，我们可以使用$u(t)$的任何有限参数化表示和任何数值积分方案。许多（但不是全部）积分方案在决策变量中仍然是凸的。高阶积分方法，如Runge-Kutta方案，可以提供更高的精度，但可能会引入非凸性，特别是当动力学本身是非线性的时候。
+
+
+\section{非凸轨迹优化}
+
+我强烈建议你学习凸轨迹优化情况；它可以带来思维清晰和目标感。但在实践中，轨迹优化通常用于求解非凸问题。我们的公式可能由于多种原因变为非凸。例如，如果动力学是非线性的，那么动态约束变为非凸。你可能还希望有非凸目标或额外的非凸约束（例如避障）。通常我们使用非线性规划的工具来构建这些问题。
+
+
+\subsection{直接转录和直接打靶}
+
+我们为直接转录和直接打靶编写的公式在动力学非线性时仍然有效，只是得到的问题是非凸的。例如，离散时间系统的直接转录变为更一般的：
+\begin{align}
+    \min_{x[\cdot],u[\cdot]} \quad & \ell_f(x[N]) + \sum_{n=0}^{N-1} \ell(x[n], u[n]) \\
+    \text{subject to} \quad & x[n+1] = f(x[n], u[n]), \quad \forall n \in [0, N-1] \\
+    & x[0] = x_0 \\
+    & + \text{额外的约束}.
+\end{align}
+
+直接打靶仍然有效，因为在算法的每次迭代上，我们可以通过前向模拟从$x[0]$和$u[\cdot]$计算$x[n]$。但当我们考虑连续时间系统时，事情变得更有趣。
+
+对于非线性动力学，我们有许多选择来近似离散动力学：
+\begin{equation}
+    x[n+1] = x[n] + \int_{t[n]}^{t[n+1]} f(x(t), u(t))dt, \quad x(t[n]) = x[n].
+\end{equation}
+
+例如，在DRAKE中，我们有一整套数值积分器，根据$f(x, u)$的细节实现不同的模拟速度和/或精度。
+
+微分方程数值积分中一个非常重要的思想是使用变步长积分作为控制积分误差的手段。Runge-Kutta-Fehlberg，也称为"RK45"，是最著名的变步长积分器之一。我们通常避免在约束中使用变步长（它可能导致不连续的梯度），但可以通过允许采样时间$t[\cdot]$本身成为决策变量，在轨迹优化中实现类似的效果。这允许优化器拉伸或收缩时间间隔以解决问题，如果你事先不知道轨迹的总持续时间应该是什么，这特别有用。对这些时间变量添加一些约束是必不可少的，以避免平凡解（比如坍缩到零持续时间的轨迹）。甚至可以添加约束来限制积分误差。
+
+
+\subsection{直接配点法}
+
+拥有一整套数值积分例程用于我们的直接转录是非常令人满意的。但数值积分器被设计为向前求解时间，这代表了我们在直接转录公式中实际上没有的设计约束。如果我们的目标是用少量的函数求值/决策变量/约束获得微分方程的准确解，那么可以有一些利用约束优化公式的新公式。这些包括所谓的配点方法。
+
+在直接配点中（参见\cite{hargraves1987direct}），输入轨迹和状态轨迹都被显式地表示为分段多项式函数。特别是，这个算法的最佳点是取$u(t)$为一阶多项式，$x(t)$为三阶多项式。
+
+结果表明，在这个最佳点中，我们优化中唯一需要的决策变量是样条所谓"断点"处的样本值$u(t)$和$x(t)$。你可能会认为你需要三次样条参数的系数，但你不需要。对于$u(t)$的一阶插值，给定$u(t_k)$和$u(t_{k+1})$，我们可以求解区间$t \in [k, k+1]$上的每个值$u(t)$。但我们也有三次样条所需的一切：给定$x(t_k)$和$u(t_k)$，我们可以计算$\dot{x}(t_k) = f(x(t_k), u(t_k))$；并且四个值$x(t_k), x(t_{k+1}), \dot{x}(t_k), \dot{x}(t_{k+1})$完全定义了区间$t \in [t_k, t_{k+1}]$上三次样条的所有参数。这非常方便，因为在样本点上对$u$和$x$写约束是非常自然/容易的（而将每个约束转换为样条系数的约束会相对更难）。
+
+给定动力学和决策变量的值（断点处的$u(t_k)$和$x(t_k)$），样条被完全指定，但我们需要$\dim(x)$个额外约束来约束$x(t_{k+1})$是（近似）$x(t_k) + \int_{t_k}^{t_{k+1}} f(x(t), u(t))dt$。在直接配点中，我们在所谓配点处的导数约束来施加这一点。特别是，如果我们选择配点时间为样条的中点，那么我们有：
+\begin{align}
+    t_{c,k} &= \frac{1}{2}(t_k + t_{k+1}), \quad h_k = t_{k+1} - t_k, \\
+    u(t_{c,k}) &= \frac{1}{2}(u(t_k) + u(t_{k+1})), \\
+    x(t_{c,k}) &= \frac{1}{2}(x(t_k) + x(t_{k+1})) + \frac{h}{8}(\dot{x}(t_k) - \dot{x}(t_{k+1})), \\
+    \dot{x}(t_{c,k}) &= \frac{3}{2h}(x(t_k) - x(t_{k+1})) - \frac{1}{4}(\dot{x}(t_k) + \dot{x}(t_{k+1})).
+\end{align}
+
+这些方程直接来自将三次样条拟合到端点/导数然后在中点插值的方程。它们为我们提供了在配点时间添加动力学约束到优化所需的一切：
+\begin{align}
+    \min_{x[\cdot],u[\cdot]} \quad & \ell_f(x[N]) + \sum_{n=0}^{N-1} h_n \ell(x[n], u[n]) \\
+    \text{subject to} \quad & \dot{x}(t_{c,n}) = f(x(t_{c,n}), u(t_{c,n})), \quad \forall n \in [0, N-1] \\
+    & x[0] = x_0 \\
+    & + \text{额外的约束}.
+\end{align}
+
+我希望这个符号是清楚的——我使用$x[k] = x(t_k)$作为决策变量，在$t_{c,k}$处的配点约束依赖于决策变量：$x[k], x[k+1], u[k], u[k+1]$。运动方程在断点$t_k$和配点时间$t_{c,k}$都被评估，因为我们需要在断点评估动力学来写$\dot{x}(t_{c,k})$。
+
+再次，直接配点通过满足优化的约束有效地积分运动方程——这次产生对动力学的积分，在每个段上有效地评估两次植物动力学的情况下精确到三阶。\cite{hargraves1987direct}声称，没有证明，当断点靠得更近时，轨迹将收敛到微分方程的真解。再次，向成本函数添加额外项或额外的输入/状态约束非常自然，计算目标和约束的梯度非常容易。我个人发现显式考虑解技术中轨迹的参数编码非常好。
+
+直接配点法的一个显著优势是它的高精度与相对较少的决策变量之间的平衡。由于使用三阶多项式来近似状态轨迹，该方法能够在每个时间段内更准确地捕捉系统的动态行为，相比于简单的一阶或二阶方法。这使得直接配点法特别适用于需要高精度轨迹的精密操作任务，如机械臂操作或飞行器的精确机动。
+
+此外，直接配点法的稀疏结构使得它在计算上非常高效。每个约束仅依赖于少量的相邻决策变量，这种带状稀疏性可以被现代优化求解器有效利用，从而显著提高求解速度。这也是为什么直接配点法在实时应用和高维系统中得到广泛采用的原因之一。
+
+
+\begin{example}[单摆、Acrobot和小车-杆系统的直接配点]
+
+直接配点也可以轻松求解单摆、Acrobot和小车-杆系统的摆起问题。自己试试：
+
+一如既往，确保你查看了代码！
+\end{example}
+
+
+\subsection{伪谱方法}
+
+\cite{hargraves1987direct}的直接配点方法是我们第一个显式将最优控制问题的解表示为参数化轨迹，并在配点时间添加导数约束的例子。在上述算法中，选择的表示是分段多项式，例如三次样条，断点处的轨迹值是决策变量。一个密切相关的方法，通常称为"伪谱"最优控制，使用相同的配点思想，但使用全局多项式基函数的线性组合来表示轨迹。这些方法通常使用高得多的多项式次数，但可以利用巧妙的参数化来编写稀疏的配点目标并选择配点时间\cite{garg2011direct, ross2012review}。有趣的是，这些方法表示的可微性导致了比其他直接轨迹优化方法更多的定理和分析\cite{ross2012review}——但尽管这些文章中使用的某些语言，请记住它们仍然是试图求解非凸优化问题的局部优化方法。虽然上面的直接配点方法可能期望通过向分段多项式添加更多段（让每个段表示更小的时间间隔）来收敛到真实最优解，但在这里我们期望收敛随着我们增加多项式的次数而发生。
+
+伪谱方法有时也被称为"正交配点"，因为$N$个基多项式$\phi_j(t)$被选择在第$j$个配点时间$t_j$处满足：
+\begin{equation}
+    \phi_i(t_j) = \begin{cases} 1 & i = j, \\ 0 & \text{否则}. \end{cases}
+\end{equation}
+
+这可以通过使用拉格朗日多项式来实现：
+\begin{equation}
+    \phi_i(t) = \prod_{j=0, j \neq i}^{N} \frac{t - t_j}{t_i - t_j}.
+\end{equation}
+
+注意，出于数值原因和分析，时间传统上从区间$[t_0, t_f]$重新缩放到$[-1, 1]$。配点时间基于高斯求积的小变体选择，称为"Gauss-Lobatto"，包括在$t = -1$和$t = 1$处的配点时间。
+
+有趣的是，许多论文还通过非线性时间重新缩放$t \in [0, \infty)$到半开区间$\tau \in [-1, 1)$通过$\tau = \frac{t-1}{t+1}$考虑了无限时域伪谱优化\cite{garg2011direct, ross2012review}。在这种情况下，选择配点时间使它们包括$\tau = -1$但不包括$\tau = 1$，使用所谓的"Gauss-Radau"点\cite{garg2011direct}。
+
+
+\paragraph{隐式形式的动态约束}
+
+在这些转录中有几个可以利用的另一个看似微妙但潜在重要的机会，如果我们主要兴趣是优化具有显著多体动力学的系统。在某些情况下，我们可以直接在隐式形式中编写动力学约束。我们已经在李雅普诺夫分析的上下文中介绍了这个想法。在许多情况下，以隐式形式$g(x, u, \dot{x}) = 0$获得运动方程更好或更有效，并避免求解显式形式$\dot{x} = f(x, u)$。当我们考虑通过接触进行轨迹优化的系统时，这变得更加重要，因为库仑摩擦模型实际上导致微分包含而不是微分方程，显式形式没有唯一解。
+
+直接在连续形式上在配点处操作动态约束的配点方法可以直接使用隐式形式。可以使用隐式积分器为直接转录编写时间步进（离散时间近似）——再次以隐式形式提供约束。在打靶方法中，隐式形式更难利用。
+
+隐式形式的优势在于它可以简化复杂系统的建模过程。例如，在具有闭合运动链的机器人系统中，隐式约束可以更自然地表示系统的物理约束，而无需显式地求解所有内部力。这在计算上可能更高效，并且数值稳定性更好。
+
+
+\section{求解技术}
+
+上面介绍的不同转录代表了将（可能是连续时间的）最优控制问题映射到有限决策变量、目标和约束集的不同方式。但即使做出了这个选择，也有许多方法来解决这个优化问题。任何非线性规划的一般方法都可以在这里应用；在我们到目前为止包含的Python示例中，问题被直接交给序贯二次规划（SQP）求解器SNOPT，或内点求解器IPOPT。
+
+由于问题的顺序性质，这些轨迹优化问题中还有很多可利用的特定问题结构。因此，有一些相当特定于最优控制的轨迹优化表述的想法，定制求解器通常可以（有时甚至显著地）优于通用求解器。
+
+这种轨迹优化结构最容易在讨论无约束公式时讨论和实现，所以我们从那里开始。
+
+
+\subsection{高效计算梯度}
+
+向求解器提供目标和约束的梯度不是严格必需的——如果未提供，大多数求解器将通过有限差分获得它们——但我强烈认为，对于平滑问题，当提供精确梯度时，求解器更快且更鲁棒（产生和破坏接触的系统可能是另一回事\cite{suh2022differentiable}）。为直接转录方法提供梯度非常直接——我们简单地单独提供每个约束的梯度。但在直接打靶方法中，我们从程序中移除了$x$决策变量，但仍以$x$为项编写目标和约束，独立计算每个目标/约束的梯度将变得非常低效。我们需要利用链式法则。
+
+高效梯度计算的重要性怎么强调都不为过。在非线性优化中，梯度计算往往是计算瓶颈，特别是对于高维系统和长时域轨迹。通过使用自动微分或伴随方法，我们可以将梯度计算的复杂度从与状态维度成二次关系降低到线性关系。这种效率提升使得轨迹优化能够应用于以前难以处理的复杂系统。
+
+在现代轨迹优化求解器中，自动微分（AD）已经成为标准工具。AD通过系统地应用链式法则来计算精确梯度，避免了有限差分方法的数值误差和不稳定性。此外，AD可以自动处理复杂的控制流和递归结构，使得实现复杂的动力学模型变得更加容易。
+
+对于直接打靶方法，梯度计算需要考虑状态对控制输入的长期依赖关系。这通常通过前向模拟和后向传播的组合来实现。前向模拟计算轨迹，而后向传播使用伴随方程或反向模式AD来计算梯度。这种前向-后向结构是许多轨迹优化算法的核心，包括iLQR和DDP。
+
+为了简洁（和稍微更一般），让我们定义$x[n+1] = f_d(x[n], u[n])$为连续动力学的离散时间近似；例如，上面使用的前向欧拉积分方案将给出$f_d(x[n], u[n]) = x[n] + f(x[n], u[n])dt$。那么我们有：
+\begin{equation}
+    \frac{\partial J}{\partial u_k} = \frac{\partial \ell_f(x[N])}{\partial u_k} + \sum_{n=0}^{N-1}\left(\frac{\partial \ell(x[n], u[n])}{\partial x[n]}\frac{\partial x[n]}{\partial u_k} + \frac{\partial \ell(x[n], u[n])}{\partial u_k}\right),
+\end{equation}
+
+其中状态相对于输入的梯度可以在"前向模拟"期间计算：
+\begin{equation}
+    \frac{\partial x[n+1]}{\partial u_k} = \frac{\partial f_d(x[n], u[n])}{\partial x[n]}\frac{\partial x[n]}{\partial u_k} + \frac{\partial f_d(x[n], u[n])}{\partial u_k}.
+\end{equation}
+
+这些模拟梯度也可以在链式法则中用于提供任何约束的梯度。注意这里有很多项要保留，数量级为（状态维度）$\times$（控制维度）$\times$（时间步数）。哎呀。还要注意，其中许多项是零；例如，使用上面的欧拉积分方案，如果$k \neq n$，则$\frac{\partial u[n]}{\partial u_k} = 0$。（如果看起来我在这里混淆了两种符号，请记住我使用$u_k$表示决策变量，使用$u[n]$表示模拟中第$n$步使用的输入。）
+
+
+\subsection{无状态约束直接打靶的特殊情况}
+
+通过自己求解$x(\cdot)$，我们从优化中移除了一大群约束。如果不存在额外的状态约束，并且我们需要计算的梯度只是目标的梯度，那么就会出现一个令人惊讶的高效算法。这种特殊情况在实际应用中很常见，特别是在最优调节问题或简单跟踪问题中，其中约束主要限于控制输入的限制。
+
+我将在这里给出步骤而不推导，但将在下面的Pontryagin部分中推导它：
+
+\begin{enumerate}
+    \item 向前模拟：
+    \begin{equation}
+        x[n+1] = f_d(x[n], u_n),
+    \end{equation}
+    从$x[0] = x_0$开始。
+    
+    \item 向后计算：
+    \begin{equation}
+        \lambda[n-1] = \frac{\partial \ell(x[n], u[n])^T}{\partial x[n]} + \frac{\partial f(x[n], u[n])^T}{\partial x[n]}\lambda[n],
+    \end{equation}
+    从$\lambda[N-1] = \frac{\partial \ell_f(x[N])^T}{\partial x[N]}$开始。
+    
+    \item 提取梯度：
+    \begin{equation}
+        \frac{\partial J}{\partial u[n]} = \frac{\partial \ell(x[n], u[n])}{\partial u[n]} + \lambda[n]^T\frac{\partial f(x[n], u[n])}{\partial u[n]},
+    \end{equation}
+    其中$\frac{\partial J}{\partial u_k} = \sum_n \frac{\partial J}{\partial u[n]}\frac{\partial u[n]}{\partial u_k}$。
+\end{enumerate}
+
+这里$\lambda[n]$是与$x[n]$大小相同的向量，解释为$\lambda[n] = \frac{\partial J^T}{\partial x[n+1]}$。控制$\lambda$的方程被称为伴随方程，与计算上述大量模拟梯度相比，它代表了显著的效率提升。如果你感兴趣，是的，伴随方程正是神经网络文献中著名的反向传播算法，或者更一般地说是反向模式自动微分的定制版本。（上一节对应于前向模式自动微分。）
+
+
+\subsection{惩罚法和增广拉格朗日法}
+
+事实上，近年来我们在机器人学中看到使用（通常是专用的）无约束轨迹优化求解器进行轨迹优化的激增，其中约束问题通过惩罚方法转化为无约束问题。
+
+手动向成本函数添加具有用户指定成本加权的惩罚项可能是棘手的工作。这通常会产生大量的"成本函数调优"工作；将权重设置得太大可能导致问题数值病态，但设置得太小可能允许不希望的约束违反。增广拉格朗日方法通过自动调度权重以通过有限惩罚实现"本质上精确"的约束满足，为这个问题提供了一个有原则的解决方案\cite{bertsekas1982constrained, nocedal2006numerical}。
+
+基于增广拉格朗日的方法目前在轨迹优化中特别流行\cite{lin1991differential, toussaint2014novel}。
+
+增广拉格朗日方法的核心优势在于它能够自动调整惩罚参数。与简单的惩罚方法不同，增广拉格朗日方法通过维护拉格朗日乘数的估计值来指导优化过程。当约束被违反时，乘数会更新以惩罚违规，这导致优化器逐渐向可行区域移动。这种自适应机制避免了简单惩罚方法中常见的数值病态问题，即需要选择非常大的惩罚参数来精确满足约束。
+
+增广拉格朗日方法的另一个优点是它的收敛性质。在温和的正则性条件下，该方法被证明具有局部收敛性，并且能够收敛到满足Karush-Kuhn-Tucker（KKT）条件的解。这使它成为求解非凸轨迹优化问题的有力工具，特别是在处理复杂约束如碰撞避免或运动学限制时。
+
+在实际应用中，增广拉格朗日方法通常与高效的无约束优化算法结合使用，如L-BFGS或共轭梯度法。这种组合利用了增广拉格朗日方法处理约束的能力和基础优化算法的高效性，产生了既鲁棒又快速的轨迹优化求解器。
+
+
+\subsection{零阶优化}
+
+交叉熵方法（CEM）\cite{kobilarov2012cross}和模型预测路径积分控制（MPPI）\cite{williams2017model}。
+
+在过去几年中，我们看到轨迹优化在"基于模型的强化学习"中发挥着重要作用，特别是当模型使用深度神经网络表示时（例如\cite{li2019propagation, li2019learning}）。尽管神经网络工具箱可以提供高效的梯度，这里描述的基于梯度的轨迹优化方法通常仍然是首选工具。有几个可能的解释。轨迹优化问题有局部最小值，零阶优化器确实提供了一些"全局优化"方面（至少在收敛前倾向于探索多个可能的极小值）。用有限数据拟合的神经网络模型可能比使用原始物理模型有更多的局部最小值——即使神经网络表示的函数局部有凹凸，标准回归损失也可能很小。但我认为零阶方法流行的最大原因是它们可以简单地并行化，并且与现有的GPU神经网络工作流程非常兼容。当并行推出10,000个样本的成本大约与推出1个相同时，这当然使零阶方法更具吸引力。
+
+零阶优化方法的另一个优势是它们不依赖于显式的梯度计算。这在处理具有不连续或不可微动力学的系统时特别有用，例如涉及接触和碰撞的系统。在这些情况下，基于梯度的方法可能由于梯度估计的不准确性而遇到困难，而零阶方法仍然可以可靠地找到可行的解决方案。
+
+此外，零阶方法提供了一种自然的探索机制。通过从提议分布中采样多个候选轨迹，优化器可以有效地探索状态空间的不同区域，这有助于避免陷入局部最优。这与基于梯度的方法形成对比，后者本质上更倾向于贪婪地跟随局部梯度信息。
+
+然而，零阶方法也有其局限性。随着问题维度的增加，所需的样本数量通常会指数增长，这被称为"维度灾难"。因此，对于非常高维的系统，纯零阶方法可能不如基于梯度的方法高效。实践中，混合方法——结合零阶探索的初始阶段和基于梯度的精细优化——通常能够提供最好的结果。
+
+
+\subsection{实践中获得好的解}
+
+当你开始在自己的问题上玩这些算法时，你可能会感觉自己像是在坐情绪的过山车。你会有令人难以置信的幸福时刻——求解器可能会找到高度非平凡问题的令人印象深刻的解。但你也会有沮丧的时刻，求解器返回一个糟糕的解，或简单地拒绝返回解（说"不可行"）。令人沮丧的是，你无法区分实际上不可行的问题与求解器只是卡在局部最小值的情况。
+
+所以你旅程的下一阶段是开始尝试"帮助"求解器。有两种常见的方法。
+
+第一种是调整你的成本函数——有些人花费大量时间向目标添加新元素或调整目标不同组成部分的相对权重。这是一个滑坡，我倾向于避免它（可能有些过分；其他组倾向于发布更引人注目的视频！）。
+
+第二种方法是向求解器提供更好的初始猜测，将其放在"正确"的局部最小值附近。我发现这种方法更令人满意，因为对于大多数问题，我认为目标函数和约束真的有一个"正确"的表述，我们应该只致力于找到最优解。再次，我们确实在这里看到直接打靶算法与直接转录/配点算法之间的差异。对于打靶，我们只能为求解器提供$u(\cdot)$的初始猜测，而其他方法允许我们直接为$x(\cdot)$指定初始猜测。我发现这可以实质性帮助，即使是非常简单的初始化。在Acrobot和小车-杆的摆起问题的直接配点示例中，简单地将$x(\cdot)$的初始猜测提供为起点和目标之间的直线轨迹就足以帮助求解器找到好的解；事实上这是必要的。
+
+但我现在已经足够老了，对玩需要手把手的挑剔求解器感到厌倦。在最近的工作中，我的团队一直在研究基于称为凸集图（GCS）\cite{marcucci2023shortest}的想法的更鲁棒的"全局"运动规划问题解决方案。GCS中运动规划的初始转录侧重于运动学轨迹优化（如机器人操作所需）\cite{marcucci2022motion}，但我们正在将其能力发展到动态（欠驱动）轨迹优化。你可以在这里阅读更多关于它的内容。
+
+
+\section{局部轨迹反馈设计}
+
+一旦我们从轨迹优化获得了局部最优轨迹，我们就找到了（至少局部地）最小化我们的最优控制成本的开环轨迹。直到数值容差，这对$u_0(t), x_0(t)$代表系统的一个可行解轨迹。但我们还没有做任何事情来确保这个轨迹是局部稳定的。
+
+事实上，我们已经做出了一些值得注意的近似来到达这一点：轨迹优化的积分精度往往远低于前向模拟期间使用的精度（我们倾向于在优化期间采取更大的时间步长以避免添加太多决策变量），并且来自优化工具箱的默认收敛容差倾向于仅满足约$10^{-6}$的动态约束。因此，如果你要从轨迹优化中使用/获得的精确初始条件直接模拟优化的控制轨迹，你可能会发现状态轨迹偏离你计划的轨迹。
+
+我们可以做很多事情来解决这个问题。可以在轨迹优化期间评估轨迹的局部稳定性，并添加奖励开环稳定性的成本或约束（例如\cite{mombaur2005open, johnson2016convergent}）。这可能非常有效（尽管它确实往往很昂贵）。但开环稳定性是一个相当限制性的概念。一种潜在更通用的有用方法是设计一个反馈控制器来调节系统回到计划的轨迹。
+
+
+\subsection{沿轨迹的LQR设计}
+
+我们已经在LQR章节中开发了一种轨迹稳定的方法。这是我最喜欢的轨迹反馈方法之一，因为它为控制器$K(t)$提供了一个（数值上的）闭式解，甚至带有时间变化的二次成本-去函数$S(t)$，可用于李雅普诺夫分析。
+
+基本过程是在轨迹上创建误差坐标中的时间变化线性化：$\bar{x}(t) = x(t) - x_0(t)$，$\bar{u}(t) = u(t) - u_0(t)$，和$\dot{\bar{x}}(t) = A(t)\bar{x}(t) + B(t)\bar{u}(t)$。这个线性化使用了我们在轨迹优化算法中一直在使用的所有相同的动力学梯度。一旦我们有了时间变化线性化，我们就可以应用有限时域LQR（有关详细信息，请参阅LQR章节）。
+
+这种方法的一个主要优点是可以立即继续在LQR策略下验证闭环系统的性能。具体地，我们可以应用有限时间可达性分析来获得"漏斗"，这些漏斗证明了期望的不变性概念——保证从计划轨迹附近开始的轨迹将保持在计划轨迹附近。请参见有限时间可达性分析部分以了解这些细节。我们将在下面的栖木案例研究中把所有这些想法放在一起。
+
+轨迹LQR设计的另一个重要方面是其计算效率。由于Riccati方程可以后向高效求解，我们可以为整个轨迹计算时变增益矩阵$K(t)$，而无需在每个时间步求解优化问题。这使得基于LQR的轨迹跟踪控制器非常适合实时应用，其中计算资源可能有限。
+
+此外，轨迹LQR控制器可以与迭代学习控制（ILC）等技术相结合，以逐步提高重复任务的跟踪性能。在这种情况下，LQR控制器提供基本的稳定性保证，而ILC算法学习并补偿重复的、可预测的系统误差。这种组合在精密制造和机器人操作中得到了成功应用。
+
+
+\subsection{模型预测控制}
+
+使用凸优化求解轨迹优化的成熟度、鲁棒性和速度带来了一个美妙的想法：如果我们能足够快地优化轨迹，那么我们可以将我们的轨迹优化用作反馈策略。配方很简单：(1)测量当前状态，(2)从当前状态优化轨迹，(3)执行优化轨迹的第一个动作，(4)让动力学前进一步并重复。这个配方被称为模型预测控制（MPC）。
+
+尽管这个控制器具有很强的计算性质（此策略没有闭式表示；它仅隐式地表示为优化的解），但关于MPC有丰富的理论和算法结果\cite{garcia1989model, camacho2013model}。线性MPC的理论和实践方面今天被理解得如此透彻，以至于它被认为是控制受（线性）约束线性系统的LQR的事实上的推广。实践者真的应该理解几个核心思想。
+
+\paragraph{滚动时域MPC}
+
+一个核心思想是滚动时域MPC的概念。由于我们的轨迹优化问题是针对有限时域构建的，我们可以认为每次优化都是推理接下来的$N$个时间步。如果我们真正的目标是优化比$N$更长时域（例如无限时域）的性能，那么标准做法是继续为$N$步时域求解控制器上的每次评估。在这个意义上，考虑的总时域继续向前移动（例如，后退）。
+
+滚动时域策略的优势在于它提供了持续重新规划的能力，使系统能够对未建模的动态、干扰或参考信号的变化做出响应。这与传统的开环轨迹执行形成鲜明对比，后者在执行过程中无法适应变化。
+
+\paragraph{递归可行性}
+
+在滚动时域公式中必须小心，因为在每个新步骤上我们都在向问题引入新的成本和约束（在前一次求解时它们会与时间$N+1$相关联的约束）——如果我们只向前推进时间求解凸优化问题，然后突然遇到求解器返回"不可行！"的情况，那将非常糟糕。可以设计保证递归可行性的MPC公式——例如保证如果在时间$n$找到可行解，那么求解器也将在时间$n+1$找到可行解。
+
+对于稳定固定点$(x^*, u^*)$的优化，保证递归可行性的最简单机制是向滚动时域添加终值约束$x[N] = x^*$。这个想法简单但重要。以绝对时间考虑轨迹/约束，在算法的第$k$步，我们正在优化$x[k], \ldots, x[k+N]$和$u[k], \ldots, u[k+N-1]$；假设我们已经找到了这个问题的可行解。滚动时域控制的危险在于当我们移动到下一步（$k+1$）时，我们首次引入了关于$x[k+N+1]$的系统约束。但如果我们在第$k$步的可行解中有$x[k+N] = x^*$，那么我们知道设置$x[k+N+1] = x^*$，$u[k+N] = u^*$保证为第$k+1$步的新优化问题提供可行解。有了可行性保证，求解器可以自由搜索成本更低的解（现在可能可用，因为我们已经将终值约束进一步移到了未来）。甚至可以制定保证递归可行性的MPC问题，即使在存在建模误差和干扰的情况下（参见\cite{bemporad1999robust}）。
+
+\paragraph{MPC和李雅普诺夫函数}
+
+尽管MPC策略仅定义为优化问题的结果，但仍然可以做出李雅普诺夫稳定性论证。如果在滚动时域MPC设置中，除了（约束的）递归可行性之外，我们还有在步骤$k+N+1$添加的成本小于或等于对应于步骤$k$的移除成本的属性。那么轨迹优化的最优成本$J^*(x, k)$是一个李雅普诺夫函数：
+\begin{equation}
+    \forall x, k, \quad J^*(f(x, u^*), k+1) \leq J^*(x, k).
+\end{equation}
+
+再次，实现这一点的特别简单的方法是在每次优化的第$N$步有一个终值约束，使我到达零成本的平衡配置。但同样，即使在存在建模误差和干扰的情况下，也有方法扩展这个李雅普诺夫论证（参见\cite{bemporad1999robust}）。
+
+与我们从有限时域LQR获得的漂亮显式时间变化二次李雅普诺夫函数不同，这个李雅普诺夫函数通常不允许紧凑的表示（这是显式MPC的研究对象），并且更难以与例如平方和优化一起使用。
+
+MPC的稳定性分析是一个活跃的研究领域。近年来，研究人员发展了各种技术来建立MPC的稳定性和鲁棒性保证，包括基于终端成本、终端约束和不变集的方法。这些理论结果为MPC在实际系统中的可靠应用提供了坚实基础，特别是在安全关键应用中，如自动驾驶车辆和医疗设备控制。
+
+在实际应用中，MPC的稳定性通常通过仔细设计终端成本和终端约束来实现。终端成本通常被选为值函数的近似（例如，从无限时域LQR或类似方法获得），而终端约束确保系统能够在预测时域结束时到达一个可控的不变集。这种设计不仅提供了稳定性保证，还改善了MPC在有限预测时域下的性能。
+
+
+\section{案例研究：能降落在栖木上的滑翔机}
+
+从2008年到2014年，我的团队进行了一系列日益复杂的调查\cite{cory2008experiments, roberts2009controllability, cory2010supermaneuverable, moore2011powerline, moore2012control, moore2014robust}，提出了一个问题：固定翼无人机能否像鸟一样降落在栖木上？
+
+乍一看，这是一项艰巨的任务。当鸟降落在栖木上时，它们向上俯仰并将翅膀暴露在远远超过典型飞行包线的"攻角"。飞机传统上努力避免这种状态，因为它会导致气动"失速"——气流与机翼分离后的突然升力损失。但这种升力损失也伴随着阻力的显著增加，鸟类在快速减速以降落在栖木上时利用这一点。后失速气动对控制来说是一个挑战，因为：(1)气动是时变的（以周期性涡脱落为特征）和非线性的，(2)至少在风洞中构建这种飞行状态的准确模型要困难得多，以及(3)失速意味着机翼上的附着流损失，因此控制面也是如此，所以控制权限可能大幅降低。
+
+我们最初选择这个项目，认为它将是基于模型的控制（如强化学习——因为模型未知）的一个好例子。然而，最终，这个项目真正教会了我基于模型的轨迹优化和线性最优控制的威力。通过在动作捕捉环境中进行动态系统辨识实验，我们能够将简单模型（基于平板理论）拟合到动力学\cite{cory2008experiments}，也使用"类神经网络"项来捕捉模型与数据之间的残差\cite{moore2014robust}。这使得基于模型的控制成为可能，但动力学仍然复杂——虽然轨迹优化应该有效，但我对仅用线性反馈调节到这些轨迹的潜力相当怀疑。
+
+我错了。一次又一次，我看到时变线性二次调节器采取高度非平凡的纠正动作——例如，在轨迹早期向下俯冲以获得动能或向上倾斜以从系统中排出能量——以便在最后时刻降落在栖木上。尽管线性化动力学的质量确实随着我们离标称轨迹越远而下降，但控制器的有效性下降得慢得多（即使向量场发生变化，控制器需要推动的方向也没有变化）。这也是最初让我对理解非线性系统上线性控制的吸引区如此感兴趣的想法。
+
+最终，实验非常成功。我们开始寻找我们能构建的"最简单"的飞机，它能捕获基本控制动力学、降低复杂性，并且仍然能完成任务。我们最终构建了一系列平板泡沫滑翔机（无螺旋桨），只有一个执行器来控制升降舵。我们在机翼上添加了上反角以帮助飞机保持在纵向平面内。这些飞机的简单性，加上它们可以通过相当简单的模型来理解，使它们成为我最喜欢的典型欠驱动系统之一。
+
+这个案例研究展示了轨迹优化和线性反馈控制在复杂非线性系统中的应用。尽管后失速气动是高度非线性和时变的，通过仔细的系统辨识和模型验证，我们能够构建足够准确的模型来支持基于模型的控制设计。这凸显了准确动力学模型在欠驱动机器人控制中的关键作用，也证明了即使在高不确定性环境下，结合轨迹优化和鲁棒反馈控制也能实现令人印象深刻的性能。
+
+栖木着陆问题的另一个重要教训是控制系统设计中对物理直觉的依赖。通过理解鸟类如何利用气动失速来快速减速，我们能够设计出类似的控制策略。这种仿生学方法不仅在飞行器控制中有应用，也为其他类型的欠驱动系统（如跳跃机器人或游泳机器人）的控制提供了启发。
+
+
+\subsection{平板滑翔机模型}
+
+在我们的实验中，我们发现\cite{cory2008experiments}飞机的动态很好地被所谓的"平板模型"\cite{hoerner1985fluid}捕获。这个模型虽然在概念上相对简单，但能够惊人地准确地描述后失速状态下的气动特性。
+
+在平板理论中，机翼的升力和阻力力被总结为作用在机翼压力中心上的单个力，垂直于机翼，大小为：
+\begin{equation}
+    f_n(S, n, v) = \rho S \sin\alpha|v|^2 = -\rho S(n \cdot v)|v|,
+\end{equation}
+
+其中$\rho$是空气密度，$S$是机翼面积，$\alpha$是表面的攻角，$n$是升力表面的法向量，$v$是压力中心相对于空气的速度。这对应于升力和阻力系数：
+\begin{equation}
+    c_{\text{lift}} = 2\sin\alpha\cos\alpha, \quad c_{\text{drag}} = 2\sin^2\alpha.
+\end{equation}
+
+在我们的滑翔机模型中，我们将所有气动力总结为两个升力表面的贡献：机翼（包括水平机身的一些贡献，用下标$w$表示）和升降舵（用下标$e$表示），中心位于由运动学给出的$p_w = [x_w, z_w]^T$和$p_e = [x_e, z_e]^T$：
+\begin{equation}
+    p_w = p - l_w\begin{bmatrix} c_\theta \\ -s_\theta \end{bmatrix}, \quad p_e = p - l_h\begin{bmatrix} c_\theta \\ -s_\theta \end{bmatrix} - l_e\begin{bmatrix} c_{\theta+\phi} \\ -s_{\theta+\phi} \end{bmatrix},
+\end{equation}
+
+其中我们车辆坐标系的原点$p = [x, z]^T$被选为质心。我们假设静止空气，所以机翼和升降舵的$v = \dot{p}$。我们假设升降舵是无质量的，执行器直接控制速度（注意这打破了我们的"控制仿射"结构，但对于我们处理的微型爱好伺服电机更现实）。这给了我们总共7个状态变量$x = [x, z, \theta, \phi, \dot{x}, \dot{z}, \dot{\theta}]^T$和一个控制输入$u = \dot{\phi}$。得到的运动方程是：
+\begin{align}
+    n_w &= \begin{bmatrix} s_\theta \\ c_\theta \end{bmatrix}, \quad n_e = \begin{bmatrix} s_{\theta+\phi} \\ c_{\theta+\phi} \end{bmatrix}, \\
+    f_w &= f_n(S_w, n_w, \dot{p}_w), \quad f_e = f_n(S_e, n_e, \dot{p}_e), \\
+    \ddot{x} &= \frac{1}{m}(f_w s_\theta + f_e s_{\theta+\phi}), \\
+    \ddot{z} &= \frac{1}{m}(f_w c_\theta + f_e c_{\theta+\phi}) - g, \\
+    \ddot{\theta} &= \frac{1}{I}(l_w f_w + (l_h c_\phi + l_e)f_e).
+\end{align}
+
+
+\subsection{轨迹优化}
+
+\subsection{轨迹稳定}
+
+\subsection{轨迹漏斗}
+
+\subsection{超越单条轨迹}
+
+围绕标称轨迹的线性控制器令人惊讶地有效，但这还不够。当我们在讨论"反馈运动规划"时再次回到这个例子，以讨论如何找到可以为更多初始条件工作的控制器——理想情况下，所有飞机能够到达目标的感兴趣的初始条件。
+
+
+\section{Pontryagin最小原理}
+
+我们一直在开发的数值轨迹优化工具与（解析）最优控制的定理密切相关。让我们用一节来欣赏这些联系。
+
+轨迹$x(\cdot), u(\cdot)$是局部最优的，精确地说，意味着什么？这意味着如果我以任何方式扰动该轨迹（例如将$u_3$改变$\epsilon$），那么我要么在目标函数中产生更高的成本，要么违反约束。对于无约束优化，局部最优的必要条件是解处目标的梯度恰好为零。当然，梯度也可以在局部最大值或鞍点处消失，但它肯定在局部最小值处消失。我们可以使用拉格朗日乘数将这个论证推广到约束优化。
+
+
+\subsection{伴随方程的拉格朗日乘数推导}
+
+让我们使用拉格朗日乘数来推导约束轨迹优化问题的必要条件，在离散时间中：
+\begin{align}
+    \min_{x[\cdot],u[\cdot]} \quad & \ell_f(x[N]) + \sum_{n=0}^{N-1} \ell(x[n], u[n]), \\
+    \text{subject to} \quad & x[n+1] = f_d(x[n], u[n]).
+\end{align}
+
+构建拉格朗日函数：
+\begin{equation}
+    L(x[\cdot], u[\cdot], \lambda[\cdot]) = \ell_f(x[N]) + \sum_{n=0}^{N-1} \ell(x[n], u[n]) + \sum_{n=0}^{N-1} \lambda^T[n](f_d(x[n], u[n]) - x[n+1]),
+\end{equation}
+
+并将导数设为零以获得上面为打靶算法描述的伴随方程方法：
+\begin{align}
+    \forall n \in [0, N-1], \frac{\partial L}{\partial \lambda[n]} &= f_d(x[n], u[n]) - x[n+1] = 0 \Rightarrow x[n+1] = f(x[n], u[n]) \\
+    \forall n \in [0, N-1], \frac{\partial L}{\partial x[n]} &= \frac{\partial \ell(x[n], u[n])}{\partial x} + \lambda^T[n]\frac{\partial f_d(x[n], u[n])}{\partial x} - \lambda^T[n-1] = 0 \\
+    \Rightarrow \lambda[n-1] &= \frac{\partial \ell(x[n], u[n])^T}{\partial x} + \frac{\partial f_d(x[n], u[n])^T}{\partial x}\lambda[n] \\
+    \frac{\partial L}{\partial x[N]} &= \frac{\partial \ell_f^T}{\partial x} - \lambda^T[N-1] = 0 \Rightarrow \lambda[N-1] = \frac{\partial \ell_f}{\partial x} \\
+    \forall n \in [0, N-1], \frac{\partial L}{\partial u[n]} &= \frac{\partial \ell(x[n], u[n])}{\partial u} + \lambda^T[n]\frac{\partial f_d(x[n], u[n])}{\partial u} = 0.
+\end{align}
+
+因此，如果我们给定初始条件$x_0$和输入轨迹$u[\cdot]$，我们可以通过前向模拟系统来求解$x[\cdot]$，通过后向求解伴随方程来求解$\lambda[\cdot]$，并验证对所有$n$有$\frac{\partial L}{\partial u[n]} = 0$来验证它满足最优性的必要条件。当$\frac{\partial L}{\partial x} = 0$和$\frac{\partial L}{\partial \lambda} = 0$时，$\frac{\partial J}{\partial u} = \frac{\partial L}{\partial u}$这个事实遵循变分法的一些基本结果。
+
+这个推导过程揭示了最优控制问题的一个深刻结构：最优解必须同时满足状态方程（前向）、伴随方程（后向）和驻点条件。这三个条件共同构成了最优性的完整刻画，而拉格朗日乘数$\lambda$在其中扮演了关键的"桥梁"角色，连接了状态演化和最优性条件。
+
+伴随方程的物理意义也值得注意。变量$\lambda[n]$可以被解释为"影子价格"或"敏感度"，它表示在时间$n$的状态扰动对总成本的边际影响。这种解释在经济学和工程应用中都很常见，它为理解最优控制器的结构提供了直觉。
+
+从计算的角度来看，这个推导展示了一种高效计算梯度的方法：通过一次前向模拟和一次后向伴随传播，我们可以获得关于所有控制输入的完整梯度信息。相比于朴素的有限差分方法，这种方法的计算复杂度从$O(N^2)$降低到$O(N)$，其中$N$是时间步数。这种效率提升对于长时域轨迹优化问题尤为重要。
+
+
+\subsection{连续时间最优性的必要条件}
+
+你不会惊讶地听到这些必要条件在连续时间中有类似物。我将在这里陈述而不推导。给定初始条件$x_0$、连续动力学$\dot{x} = f(x, u)$和瞬时成本$\ell(x, u)$，对于定义在$t \in [t_0, t_f]$上的轨迹$x(\cdot), u(\cdot)$是最优的，它必须满足条件：
+\begin{align}
+    \forall t \in [t_0, t_f], \quad & \dot{x} = f(x, u), \quad x(0) = x_0 \\
+    \forall t \in [t_0, t_f], \quad & \dot{\lambda} = -\frac{\partial \ell^T}{\partial x} + \frac{\partial f^T}{\partial x}\lambda, \quad \lambda(T) = \frac{\partial \ell_f^T}{\partial x} \\
+    \forall t \in [t_0, t_f], \quad & \frac{\partial \ell}{\partial u} + \lambda^T\frac{\partial f}{\partial u} = 0.
+\end{align}
+
+事实上，这个陈述甚至可以推广到$u$有约束的情况。这个结果被称为Pontryagin最小原理——给出轨迹是最优的必要条件。
+
+
+\begin{theorem}[Pontryagin最小原理]
+改编自\cite{bertsekas2000dynamic}。给定初始条件$x_0$、连续动力学$\dot{x} = f(x, u)$和瞬时成本$\ell(x, u)$，对于定义在$t \in [t_0, t_f]$上的轨迹$x^*(\cdot), u^*(\cdot)$是最优的，它必须满足条件：
+\begin{align}
+    \forall t \in [t_0, t_f], \quad & \dot{x}^* = f(x^*, u^*), \quad x^*(0) = x_0 \\
+    \forall t \in [t_0, t_f], \quad & \dot{\lambda}^* = -\frac{\partial \ell^T}{\partial x} + \frac{\partial f^T}{\partial x}\lambda^*, \quad \lambda^*(T) = \frac{\partial \ell_f^T}{\partial x} \\
+    \forall t \in [t_0, t_f], \quad & u^* = \arg\min_{u \in \mathcal{U}} [\ell(x^*, u) + (\lambda^*)^T f(x^*, u)].
+\end{align}
+\end{theorem}
+
+注意定理最后一行中最小化的项通常被称为最优控制问题的\textbf{哈密顿量}：
+\begin{equation}
+    H(x, u, \lambda, t) = \ell(x, u) + \lambda^T f(x, u).
+\end{equation}
+
+它与经典力学的哈密顿量不同但受其启发。记住$\lambda$解释为$\frac{\partial J^T}{\partial x}$，你也应该从HJB中认出它。
+
+
+\section{变体与扩展}
+
+
+\subsection{微分平坦性}
+
+有一些非常重要的情况，非凸轨迹优化可以通过巧妙的变量变换变回凸轨迹优化。这个领域的关键思想之一是"微分平坦性"的概念，它在哲学上与我们讨论的Acrobot和小车-杆系统的部分反馈线性化的想法非常接近。但也许微分平坦性最著名的应用，我们将在这里探讨，实际上是用于四旋翼飞行器。
+
+从部分反馈线性化中学到的最重要教训之一是，如果你有$m$个执行器，那么你基本上可以精确控制系统的$m$个量。微分平坦性利用了相同的想法（选择$m$个输出），但方向相反。想法是，对于某些系统，如果你给我这些$m$个坐标中的轨迹，它实际上可能决定了所有状态/执行器必须一直在做什么。你能执行的轨迹子集这一事实在这种情况下可以使轨迹规划变得更容易！
+
+让我们从一个例子开始……
+
+
+\begin{example}[平面四旋翼飞行器的微分平坦性]
+
+前面描述的平面四旋翼飞行器模型有3个自由度$(x, y, \theta)$但只有两个执行器（每个螺旋桨一个）。我的主张是，如果你给我质心位置的轨迹：$x(t), y(t), \forall t \in [t_0, t_f]$，那么我将能够推断出$\theta(t)$在该区间上必须是什么才能可行。此外，我甚至可以推断$u(t)$。需要一个技术条件：你给我的$x(t)$和$y(t)$的轨迹需要是连续可微的（四次）。
+
+为了看到这一点，回忆这个系统的运动方程由下式给出：
+\begin{align}
+    m\ddot{x} &= -(u_1 + u_2)\sin\theta, \label{eq:planar_quad_1} \\
+    m\ddot{y} &= (u_1 + u_2)\cos\theta - mg, \label{eq:planar_quad_2} \\
+    I\ddot{\theta} &= r(u_1 - u_2). \label{eq:planar_quad_3}
+\end{align}
+
+观察到从\eqref{eq:planar_quad_1}和\eqref{eq:planar_quad_2}我们有：
+\begin{equation}
+    \frac{-m\ddot{x}}{m\ddot{y} + mg} = \frac{(u_1 + u_2)\sin\theta}{(u_1 + u_2)\cos\theta} = \tan\theta.
+\end{equation}
+
+换句话说，给定$\ddot{x}(t)$和$\ddot{y}(t)$，我可以求解$\theta(t)$。我可以再对这个关系求导两次（在时间中）来获得$\ddot{\theta}$。使用\eqref{eq:planar_quad_3}与\eqref{eq:planar_quad_1}或\eqref{eq:planar_quad_2}给我们两个关于$u_1$和$u_2$的线性方程，这些方程很容易求解。
+
+现在你可以看到为什么我们需要原始轨迹是平滑的——$u(t)$的解依赖于$\ddot{\theta}(t)$，它又依赖于$\frac{d^4x(t)}{dt^4}$和$\frac{d^4y(t)}{dt^4}$；我们需要这些导数沿整个轨迹存在。
+
+更重要的是——如果我们暂时忽略输入限制——任何足够平滑的$x(t), y(t)$轨迹都是可行的，所以如果我能简单地找到一个避障的轨迹，那么我就设计了我的状态轨迹。正如我们将看到的，优化即使是高次分段多项式实际上也是一个容易的问题（它结果是二次规划），假设约束是凸的。在实践中，这意味着一旦你确定了是向左还是向右绕过障碍物，轨迹设计就容易且快速。
+
+我已经为你编码了一个简单的例子：
+\end{example}
+
+上面的例子证明了平面四旋翼飞行器系统在输出$x(t), y(t)$中是微分平坦的。这个性质极大地简化了轨迹规划问题，因为我们可以仅在平坦输出空间中规划平滑轨迹，然后通过微分运算自动恢复完整的系统状态和控制输入。
+
+微分平坦性的关键优势在于降维。对于具有$n$个状态变量和$m$个控制输入的系统，轨迹优化问题通常需要在$n+m$维空间中进行搜索。但如果系统在某个$m$维输出中是微分平坦的，我们可以将问题简化为仅在这$m$个平坦输出中进行规划，然后通过代数运算（通常是微分和代数几何变换）恢复所有其他变量。
+
+这种降维不仅减少了计算复杂度，还常常能将非凸优化问题转化为凸优化问题。例如，在平面四旋翼飞行器的情况下，一旦我们确定了是向左还是向右绕过障碍物，轨迹规划就变成了在高阶多项式空间中简单的凸优化问题。这使得我们可以利用高效的凸优化求解器快速获得全局最优解。
+
+更一般地，如果我们有一个动力学系统：
+\begin{equation}
+    \dot{x} = f(x, u),
+\end{equation}
+
+我们设计一些输出坐标（本质上是"任务空间"）：
+\begin{equation}
+    z(t) = h\left(x, u, \frac{du}{dt}, \ldots, \frac{d^k u}{dt^k}\right),
+\end{equation}
+
+这样我们可以将$x$和$u$纯粹写成输出及其时间导数的函数：
+\begin{align}
+    x(t) &= x\left(z, \frac{dz}{dt}, \ldots, \frac{d^k z}{dt^k}\right), \\
+    u(t) &= u\left(z, \frac{dz}{dt}, \ldots, \frac{d^k z}{dt^k}\right),
+\end{align}
+
+那么我们说系统$f$在输出$z$中是微分平坦的\cite{murray1995differential}。展示系统在那些输出中是微分平坦的要求是编写仅作为$z(t)$及其时间导数函数求解$x(t)$和$u(t)$的函数。
+
+我不知道任何显示系统是微分平坦的数值方法，也不知道寻找潜在平坦输出的方法，但我承认我没有研究它也没有寻找这些方法。那会很有趣！我认为微分平坦性是必须为系统找到的属性——通常通过一点机械直觉和大量代数。一旦找到，它会非常有用。
+
+
+\begin{example}[3D四旋翼飞行器的微分平坦性]
+
+也许微分平坦性最著名的例子是在完整3D四旋翼飞行器上。\cite{mellinger2011minimum}展示了3D四旋翼飞行器在输出$\{x, y, z, \theta_{\text{yaw}}\}$中是微分平坦的。他们利用这一点，以戏剧性的效果，执行各种杂技。结果视频非常棒（可能应该为四旋翼飞行器在接下来的几年中在学术界和工业界的广泛普及承担很大功劳）。
+
+关于这些例子需要注意的几点，以便我们也理解局限性。首先，上述技术对于设计轨迹很有效，但稳定这些轨迹需要额外的工作（我们将在笔记后面更详细地讨论这个话题）。轨迹稳定受益于良好的状态估计，上述例子都是在动作捕捉竞技场中执行的。此外，用于快速穿过移动圆环的轨迹设计的"简单"版本仅限于凸优化公式——这意味着你必须预先硬编码关于是向左还是向右/向上还是向下绕过每个障碍物的决策。
+\end{example}
+
+
+\subsection{迭代LQR和微分动态规划}
+
+还有另一种（至少针对初值问题的）轨迹优化方法最近相当流行。迭代LQR（iLQR）\cite{li2004iterative}，也称为序贯线性二次最优控制\cite{sideris2005fast}。想法很简单：给定输入和状态轨迹的初始猜测，对动力学进行线性近似，对成本函数进行二次近似。然后计算并模拟时变LQR控制器以找到新的输入和状态轨迹。重复直到收敛。
+
+iLQR背后的动机相当吸引人——它利用Riccati方程令人惊讶的结构，在一次Riccati方程的后向传播后跟一次前向模拟后，提出对轨迹的二阶更新。据传闻，收敛快速且鲁棒。众多应用已经在 legged 机器人、自动驾驶车辆和机械臂控制中展示了iLQR的有效性\cite{farshidian2017real, tassa2012synthesis}。
+
+iLQR算法的一个关键特征是它能够自然地处理系统的动态约束，而不需要显式的约束处理机制。这是因为算法在每次迭代中都通过前向模拟保证动态约束的满足，而后向传播则优化控制序列以提高性能。这种结构使得iLQR特别适合于具有复杂动力学的欠驱动系统。
+
+iLQR的一个关键限制是它只支持无约束的轨迹优化——至少通过Riccati解。约束优化的自然扩展是用迭代线性模型预测控制（MPC）优化替换Riccati解；这将导致二次规划，并且与SQP中发生的情况非常接近。但在当前机器人学文献中更常见的方法是使用惩罚方法将任何约束添加到目标函数中，特别是使用增广拉格朗日。
+
+微分动态规划（DDP）\cite{jacobson1970differential}的灵感来自于局部求解HJB方程的二次近似的想法。得到的算法与iLQR几乎相同；唯一的区别是DDP使用植物动力学的二阶近似而不是一阶（线性）近似。传统观点认为，计算这些额外的植物导数可能不值得计算它们的额外成本；在大多数情况下，iLQR与DDP收敛得一样快（尽管细节将取决于问题）。不幸的是，尽管这些算法之间的区别是明确且无争议的，但你会发现许多论文在它们实际使用iLQR时错误地写了DDP。
+
+iLQR和DDP的一个关键优势是它们的计算效率。通过在每次迭代中利用Riccati方程的结构，这些算法能够以相对较少的计算开销获得二阶收敛速度。这使得它们特别适合于需要快速求解轨迹优化的实时应用，如机器人运动规划或实时游戏AI。
+
+近年来，iLQR的扩展版本已经被开发出来，以处理约束优化问题。这些方法通常结合增广拉格朗日方法或投影操作来处理约束，同时保留iLQR的核心效率特性。约束iLQR变体已经在 legged 机器人控制和机械臂操作等应用中展示了令人印象深刻的性能。
+
+此外，iLQR的思想已经与机器学习方法相结合，产生了基于学习的轨迹优化算法。这些方法使用神经网络来学习值函数或策略，然后使用iLQR来精细化轨迹或提供训练信号。这种混合方法结合了深度学习的表示能力和经典最优控制的理论保证，是当前机器人学研究的一个活跃领域。
+
+
+\subsection{非凸轨迹优化的混合整数凸优化}
+
+\begin{example}[围绕障碍物的混合整数规划]
+混合整数规划（MIP）方法为处理非凸轨迹优化中的离散决策提供了一种强大的数学框架。在机器人避障问题中，MIP可以用来建模诸如"从左侧或右侧绕过障碍物"这样的二元决策。
+
+基本思想是引入二进制变量来表示不同的决策选项。例如，对于每个障碍物，我们可以引入一个二进制变量来表示是从左侧还是右侧绕过。这些二进制变量与连续的状态和控制变量一起构成混合整数优化问题。
+
+虽然混合整数问题在一般情况下是NP难的，但现代求解器如Gurobi和CPLEX能够高效地处理中等规模的问题。此外，通过仔细的建模和强凸松弛，可以显著提高求解效率。最近的工作\cite{marcucci2023shortest}展示了如何利用凸集图（GCS）来构建紧的凸松弛，使得在许多情况下求解凸松弛就足以找到原问题的最优解。
+
+混合整数方法的主要优势在于它提供全局最优性保证。与局部优化方法不同，MIP能够证明找到的解是全局最优的（或在给定容差内是最优的）。这在安全关键应用中尤为重要，其中次优解可能导致危险行为。
+\cite{richards2002aircraft, mellinger2012mixed, deits2015efficient, landry2016aggressive}。
+\end{example}
+
+最近的工作在基于优化的图搜索方法与我们连续优化之间建立了更强的联系\cite{marcucci2023shortest}。在这项工作中，作者付出了巨大努力来产生具有极紧凸松弛的"强"混合整数公式（求解问题的凸松弛通常足以求解原始问题）。这种方法为最小时间问题（具有仿射动力学）和/或描述为分段仿射系统（PWA）的混合系统\cite{marcucci2023shortest}提供了出色的轨迹优化解。它也构成了围绕障碍物运动学轨迹优化\cite{marcucci2022motion}近期工作的基础。
+
+混合整数凸优化方法的一个关键优势是它能够提供全局最优性保证。对于具有非凸约束（如避障）的轨迹优化问题，传统的局部优化方法可能陷入局部最优，而混合整数方法能够探索整个解空间并找到全局最优解。这在需要严格性能保证的应用中尤为重要。
+
+然而，混合整数方法也有其局限性。随着问题规模的增长，求解时间可能变得不切实际。因此，这些方法通常用于离线规划或低维系统，而在线控制则依赖于近似方法或局部优化。未来的研究方向包括开发更高效的求解算法、改进凸松弛技术，以及将混合整数方法与机器学习相结合以加速求解。
+
+
+\subsection{显式模型预测控制}
+
+我们实际上确实理解不等式约束LQR问题的最优策略是什么，感谢"显式MPC"\cite{alessio2009survey}的工作——最优策略现在是分段线性的（虽然仍然是连续的），每块由多面体描述，最优成本-去函数在同一多面体上是分段二次的。不幸的是，块的数量随问题约束的数量和时域呈指数增长，使其对于除了非常小的问题之外的所有问题都不切实际。然而，有一些有前途的方法来近似显式MPC（参见\cite{marcucci2017approximate}）。
+
+显式MPC的核心思想是离线计算最优控制律，将其表示为状态和参考输入的分段仿射函数。然后在线运行时，控制器只需要执行简单的查表操作和线性插值，从而大大减少了在线计算需求。这种结构对于嵌入式系统和实时应用特别有吸引力，其中计算资源可能有限。
+
+尽管显式MPC的精确形式面临维度灾难，但近似方法已经显示出很好的效果。这些近似方法通常使用神经网络或其他函数近似器来拟合最优控制律，同时保留关键的安全性和稳定性保证。混合方法结合了显式MPC的分析可处理性和神经网络的表示能力，是当前研究的一个活跃领域。
+
+显式MPC的另一个重要应用是快速原型设计和验证。通过离线计算精确解，工程师可以在实施前详细分析控制器的性能特性，包括稳定性、鲁棒性和约束满足性。这种分析能力在设计安全关键系统时尤为重要。
+
+
+\section{练习}
+
+\begin{exercise}[直接打靶与直接转录]
+
+在这个编码练习中，我们详细探讨直接转录相对于直接打靶方法的计算优势。练习可以完全在中完成。为了简化分析，我们将这两种方法应用于有限时域LQR问题。你被要求完成四段代码：
+\begin{enumerate}[label=(\alph*)]
+    \item 使用给定的直接打靶实现来分析这种方法的数值条件。
+    \item 完成给定的直接转录方法的实现。
+    \item 验证直接转录的成本随时间时域增长接近LQR成本。
+    \item 分析直接转录的数值条件。
+    \item 实现动态规划递归（又名"Riccati递归"）以高效求解直接转录方法背后的线性代数。
+\end{enumerate}
+
+这个练习将帮助你深入理解直接转录和直接打靶在数值特性上的根本差异。特别注意条件数的比较和计算时间的差异。思考为什么直接转录在某些情况下优于直接打靶，以及这种优势在什么条件下可能消失。
+\end{exercise}
+
+
+\begin{exercise}[通过轨迹优化的轨道转移]
+
+对于这个练习，你将在中工作。你被要求通过非线性轨迹优化找到一条高效地将火箭从地球转移到火星的路径，同时避开小行星云。优化问题的骨架已经在那里，但几个重要的部分缺失了。笔记本中有更多细节，但你需要：
+\begin{enumerate}[label=(\alph*)]
+    \item 强制执行最大推力约束。
+    \item 强制执行最大速度约束。
+    \item 确保火箭不与任何小行星碰撞。
+    \item 添加目标函数以最小化燃料消耗。
+\end{enumerate}
+
+这个练习展示了轨迹优化在航天工程中的经典应用。轨道转移问题涉及复杂的非线性动力学（由开普勒定律和火箭方程描述）和严格的安全约束（避障）。通过仔细设计约束和目标函数，你将获得使用非线性优化求解实际工程问题的经验。
+\end{exercise}
+
+
+\begin{exercise}[迭代线性二次调节器：理论]
+
+请阅读这篇论文\cite{nganga2021accelerating}的第1和第2节，特别注意第2节。然后用你自己的话回答以下问题；每个部分1-3句话就足够了。
+\begin{enumerate}[label=(\alph*)]
+    \item iLQR正在求解什么优化问题？算法的输出是什么？
+    \item 解释后向传播的作用以及它的用途。
+    \item 解释前向传播的作用以及它的用途。
+    \item 解释两者如何以迭代方式相互作用。你期望算法收敛吗？为什么？
+    \item 解释DDP和iLQR之间的区别。
+    \item 假设系统动力学不平滑（即不是连续可微的），但仍然以闭式形式可用。你仍然可以应用算法吗？后向传播还能工作吗？前向传播呢？
+\end{enumerate}
+\end{exercise}
+
+
+\begin{exercise}[迭代线性二次调节器：实现]
+
+这个练习是自包含在中。在这个练习中，你将推导和实现迭代线性二次调节器（iLQR）。你将通过为自动驾驶车辆规划轨迹来评估其功能。你需要：
+\begin{enumerate}[label=(\alph*)]
+    \item 为连续动力学定义积分器。
+    \item 给定初始状态和控制轨迹，计算轨迹。
+    \item 汇总该轨迹的总成本。
+    \item 推导二次Q函数的系数。
+    \item 优化最优控制律。
+    \item 推导价值函数后向时间的更新。
+    \item 实现iLQR的前向传播。
+    \item 实现iLQR的后向传播。
+\end{enumerate}
+\end{exercise}
+
+
+\begin{exercise}[微分平坦性]
+
+考虑一个质量为$m$、转动惯量为$I$的平面刚体，在重力以及作用在体点$P$的力$F_1$和$F_2$的影响下运动（如图所示）。体在任何时间的状态由$x = (x, y, \theta)$定义，其中$x$和$y$是质心位置，$\theta$是体的方向。运动方程由下式给出：
+\begin{align}
+    m\ddot{x} &= F_1\cos\theta + F_2\sin\theta \\
+    m\ddot{y} &= F_1\sin\theta - F_2\cos\theta - mg \\
+    I\ddot{\theta} &= rF_1
+\end{align}
+
+\begin{enumerate}[label=(\alph*)]
+    \item 展示系统在输出$Z$、振动中心中是微分平坦的，由下式给出$z = (z_1, z_2)$：
+    \begin{equation}
+        z_1 = x - \frac{I}{mr}\sin\theta, \quad z_2 = y + \frac{I}{mr}\cos\theta
+    \end{equation}
+    换句话说，给定振动中心的足够可微轨迹$z(t)$，展示我们可以唯一确定体的轨迹$x(t)$，直到$\theta$中的$\pi$歧义。
+    提示：例10.3是一个很好的参考。从运动方程之一中消除力。使用$\ddot{z}_1$和$\ddot{z}_2$替代$\ddot{x}$和$\ddot{y}$。
+    
+    \item 假设我们可以控制力$F_1$和$F_2$的大小，这些力作用在点$P$，并且希望找到体通过某些路径点的轨迹。假设对$F_1$和$F_2$没有约束，什么是寻找轨迹解的决策变量的好选择？证明你的答案。
+    
+    \item 如果力$F_1$和$F_2$的大小被约束为小于$F_{\max}$，这将如何影响上述轨迹优化，特别是，公式是否仍然是凸的？
+\end{enumerate}
+\end{exercise}
+
+
+\begin{thebibliography}{99}
+\bibitem{betts1998survey} John T. Betts, "Survey of numerical methods for trajectory optimization", Journal of Guidance, Control, and Dynamics, vol. 21, no. 2, pp. 193-207, 1998.
+
+\bibitem{betts2001practical} John T. Betts, "Practical Methods for Optimal Control Using Nonlinear Programming", Society for Industrial and Applied Mathematics, 2001.
+
+\bibitem{wang2009fast} Yang Wang and Stephen Boyd, "Fast model predictive control using online optimization", IEEE Transactions on Control Systems Technology, vol. 18, no. 2, pp. 267--278, 2009.
+
+\bibitem{dellaert2012factor} Frank Dellaert, "Factor graphs and GTSAM: A hands-on introduction", Tech. Report, GT-RIM-CP\&R-2012-002, 2012.
+
+\bibitem{hargraves1987direct} C. R. Hargraves and S. W. Paris, "Direct Trajectory Optimization using Nonlinear Programming and Collocation", J Guidance, vol. 10, no. 4, pp. 338-342, July-August, 1987.
+
+\bibitem{garg2011direct} Divya Garg, Michael Patterson, Camila Francolin, Christopher Darby, Geoffrey Huntington, William Hager, and Anil Rao, "Direct trajectory optimization and costate estimation of finite-horizon and infinite-horizon optimal control problems using a Radau pseudospectral method", Computational Optimization and Applications, vol. 49, pp. 335-358, 2011.
+
+\bibitem{ross2012review} I. Michael Ross and Mark Karpenko, "A review of pseudospectral optimal control: From theory to flight", Annual Reviews in Control, vol. 36, no. 2, pp. 182--197, dec, 2012.
+
+\bibitem{suh2022differentiable} H. J. Terry Suh, Max Simchowitz, Kaiqing Zhang, and Russ Tedrake, "Do Differentiable Simulators Give Better Policy Gradients?", Proceedings of the 39th International Conference on Machine Learning, vol. 162, pp. 20668--20696, July, 2022.
+
+\bibitem{bertsekas1982constrained} Dimitri P Bertsekas, "Constrained optimization and Lagrange multiplier methods", Academic press, 1982.
+
+\bibitem{nocedal2006numerical} Jorge Nocedal and Stephen J. Wright, "Numerical optimization", Springer, 2006.
+
+\bibitem{lin1991differential} TC Lin and JS Arora, "Differential dynamic programming technique for constrained optimal control", Computational Mechanics, vol. 9, no. 1, pp. 27--40, 1991.
+
+\bibitem{toussaint2014novel} Marc Toussaint, "A Novel Augmented Lagrangian Approach for Inequalities and Convergent Any-Time Non-Central Updates", 2014.
+
+\bibitem{kobilarov2012cross} Marin Kobilarov, "Cross-entropy motion planning", The International Journal of Robotics Research, vol. 31, no. 7, pp. 855--871, 2012.
+
+\bibitem{williams2017model} Grady Williams, Andrew Aldrich, and Evangelos A Theodorou, "Model predictive path integral control: From theory to parallel computation", Journal of Guidance, Control, and Dynamics, vol. 40, no. 2, pp. 344--357, 2017.
+
+\bibitem{li2019propagation} Yunzhu Li, Jiajun Wu, Jun-Yan Zhu, Joshua B. Tenenbaum, Antonio Torralba, and Russ Tedrake, "Propagation Networks for Model-Based Control Under Partial Observation", Proceedings of the International Conference on Robotics and Automation (ICRA), May, 2019.
+
+\bibitem{li2019learning} Yunzhu Li, Jiajun Wu, Russ Tedrake, and Joshua B. Tenenbaum, "Learning Particle Dynamics for Manipulating Rigid Bodies, Deformable Objects, and Fluids", Proceedings of the International Conference on Learning Representations (ICLR), 2019.
+
+\bibitem{marcucci2023shortest} Tobia Marcucci, Jack Umenberger, Pablo A. Parrilo, and Russ Tedrake, "Shortest Paths in Graphs of Convex Sets", arXiv preprint, 2023.
+
+\bibitem{marcucci2022motion} Tobia Marcucci, Mark Petersen, David von Wrangel, and Russ Tedrake, "Motion Planning around Obstacles with Convex Optimization", 2022.
+
+\bibitem{mombaur2005open} Katja D. Mombaur, Hans Georg Bock, Johannes P. Schloder, and Richard W. Longman, "Open-loop stable solutions of periodic optimal control problems in robotics", Z. Angew. Math. Mech. (ZAMM), vol. 85, no. 7, pp. 499 -- 515, 2005.
+
+\bibitem{johnson2016convergent} Aaron M Johnson, Jennifer E King, and Siddhartha Srinivasa, "Convergent planning", IEEE Robotics and Automation Letters, vol. 1, no. 2, pp. 1044--1051, 2016.
+
+\bibitem{garcia1989model} Carlos E Garcia, David M Prett, and Manfred Morari, "Model predictive control: theory and practice—a survey", Automatica, vol. 25, no. 3, pp. 335--348, 1989.
+
+\bibitem{camacho2013model} Eduardo F Camacho and Carlos Bordons Alba, "Model predictive control", Springer Science \& Business Media, 2013.
+
+\bibitem{bemporad1999robust} Alberto Bemporad and Manfred Morari, "Robust model predictive control: A survey", Robustness in identification and control, vol. 245, pp. 207-226, 1999.
+
+\bibitem{cory2008experiments} Rick Cory and Russ Tedrake, "Experiments in Fixed-Wing UAV Perching", Proceedings of the AIAA Guidance, Navigation, and Control Conference, pp. 1-12, 2008.
+
+\bibitem{roberts2009controllability} John W. Roberts, Rick Cory, and Russ Tedrake, "On the Controllability of Fixed-Wing Perching", Proceedings of the American Control Conference (ACC), 2009.
+
+\bibitem{cory2010supermaneuverable} Rick Cory, "Supermaneuverable Perching", PhD thesis, Massachusetts Institute of Technology, June, 2010.
+
+\bibitem{moore2011powerline} Joseph Moore, "Powerline Perching with a Fixed-wing UAV", May, 2011.
+
+\bibitem{moore2012control} Joseph Moore and Russ Tedrake, "Control Synthesis and Verification for a Perching UAV using LQR-Trees", In Proceedings of the IEEE Conference on Decision and Control, pp. 8, December, 2012.
+
+\bibitem{moore2014robust} Joseph Moore, "Robust Post-Stall Perching with a Fixed-Wing UAV", PhD thesis, Massachusetts Institute of Technology, September, 2014.
+
+\bibitem{hoerner1985fluid} Sighard F. Hoerner and Henry V. Borst, "Fluid-Dynamic Lift", Mrs. Liselotte A. Hoerner, 1985.
+
+\bibitem{bertsekas2000dynamic} Dimitri P. Bertsekas, "Dynamic Programming and Optimal Control", Athena Scientific, 2000.
+
+\bibitem{murray1995differential} Richard M. Murray, Muruhan Rathinam, and Willem Sluis, "Differential flatness of mechanical control systems: A catalog of prototype systems", ASME international mechanical engineering congress and exposition, 1995.
+
+\bibitem{mellinger2011minimum} D. Mellinger and V. Kumar, "Minimum snap trajectory generation and control for quadrotors", Proceedings of the 2011 IEEE International Conference on Robotics and Automation (ICRA), pp. 2520--2525, 2011.
+
+\bibitem{li2004iterative} Weiwei Li and Emanuel Todorov, "Iterative Linear Quadratic Regulator Design for Nonlinear Biological Movement Systems.", International Conference on Informatics in Control, Automation and Robotics, pp. 222--229, 2004.
+
+\bibitem{sideris2005fast} Athanasios Sideris and James E. Bobrow, "A Fast Sequential Linear Quadratic Algorithm for Solving Unconstrained Nonlinear Optimal Control Problems", February, 2005.
+
+\bibitem{farshidian2017real} Farbod Farshidian, Edo Jelavic, Asutosh Satapathy, Markus Giftthaler, and Jonas Buchli, "Real-time motion planning of legged robots: A model predictive control approach", 2017 IEEE-RAS 17th International Conference on Humanoid Robotics (Humanoids), pp. 577--584, 2017.
+
+\bibitem{tassa2012synthesis} Y. Tassa, T. Erez, and E. Todorov, "Synthesis and stabilization of complex behaviors through online trajectory optimization", Intelligent Robots and Systems (IROS), 2012 IEEE/RSJ International Conference on, pp. 4906--4913, 2012.
+
+\bibitem{jacobson1970differential} David H. Jacobson and David Q. Mayne, "Differential Dynamic Programming", American Elsevier Publishing Company, Inc., 1970.
+
+\bibitem{richards2002aircraft} A. Richards and J.P. How, "Aircraft trajectory planning with collision avoidance using mixed integer linear programming", Proceedings of the 2002 American Control Conference, vol. 3, pp. 1936--1941, 2002.
+
+\bibitem{mellinger2012mixed} Daniel Mellinger, Alex Kushleyev, and Vijay Kumar, "Mixed-integer quadratic program trajectory generation for heterogeneous quadrotor teams", 2012 IEEE international conference on robotics and automation, pp. 477--483, 2012.
+
+\bibitem{deits2015efficient} Robin Deits and Russ Tedrake, "Efficient Mixed-Integer Planning for UAVs in Cluttered Environments", Proceedings of the IEEE International Conference on Robotics and Automation (ICRA), 2015.
+
+\bibitem{landry2016aggressive} Benoit Landry, Robin Deits, Peter R. Florence, and Russ Tedrake, "Aggressive Quadrotor Flight through Cluttered Environments Using Mixed Integer Programming", Proceedings of the International Conference on Robotics and Automation (ICRA), May, 2016.
+
+\bibitem{alessio2009survey} A. Alessio and A. Bemporad, "A survey on explicit model predictive control", Int. Workshop on Assessment and Future Directions of Nonlinear Model Predictive Control, 2009.
+
+\bibitem{marcucci2017approximate} Tobia Marcucci, Robin Deits, Marco Gabiccini, Antonio Bicchi, and Russ Tedrake, "Approximate Hybrid Model Predictive Control for Multi-Contact Push Recovery in Complex Environments", Humanoid Robots (Humanoids), 2017 IEEE-RAS 17th International Conference on, 2017.
+
+\bibitem{nganga2021accelerating} John N Nganga and Patrick M Wensing, "Accelerating second-order differential dynamic programming for rigid-body systems", IEEE Robotics and Automation Letters, vol. 6, no. 4, pp. 7659--7666, 2021.
+
+\end{thebibliography}
+
+\vspace{1cm}
+\noindent\textbf{本章小结}
+
+本章介绍了轨迹优化这一强大的欠驱动机器人控制工具。从线性系统的凸表述出发，我们探讨了直接转录和直接打靶两种基本方法，并分析了它们的数值特性和适用场景。随后，我们扩展到非凸轨迹优化，介绍了直接配点法和伪谱方法等更高级的技术。求解技术部分讨论了梯度计算、增广拉格朗日法和零阶优化等关键算法。局部轨迹反馈设计展示了如何将开环轨迹转化为闭环控制器。通过平板滑翔机栖木着陆的案例研究，我们展示了这些理论方法在实际系统中的应用。最后，Pontryagin最小原理为轨迹优化提供了严格的数学基础，而变体与扩展部分介绍了微分平坦性、iLQR、混合整数优化和显式MPC等前沿主题。这些工具为求解复杂欠驱动系统的运动规划问题提供了完整的工具箱。
+
+轨迹优化的核心优势在于它将复杂的动态规划问题转化为更易处理的参数优化问题。通过仅针对特定初始条件而非整个状态空间求解，我们能够处理具有数十甚至数百个状态变量的高维系统。这一思路与机器学习中的"在推理时计算"理念相呼应，将计算资源集中在当前面临的具体问题上，而非试图离线求解所有可能的情况。随着计算能力的持续提升和优化算法的不断进步，轨迹优化无疑将在欠驱动机器人学中发挥越来越重要的作用。
+
+本章提供的练习涵盖了从基础实现到高级算法的广泛主题，鼓励读者通过实际编程和理论分析来加深对这些方法的理解。掌握这些工具将为你在机器人学、航空航天和其他工程领域的研究和实践奠定坚实的基础。
+
+

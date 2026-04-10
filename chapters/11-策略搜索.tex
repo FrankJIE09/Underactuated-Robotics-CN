@@ -1,0 +1,321 @@
+
+\section*{引言}
+
+在我们关于栖息飞行器的案例研究中,我们解决了一个具有挑战性的控制问题,但我们的控制设计方法仅基于线性最优控制(围绕优化后的轨迹)。我们还讨论了一些可以扩展到小离散状态空间之外非线性最优控制方法。这些方法基于对代价函数的估计,包括使用函数逼近的值迭代、以及作为线性规划或平方和规划的近似动态规划。
+
+估计代价函数(又称值函数)的方法有很多优点。代价函数将长期规划问题简化为单步规划问题;它编码了与未来相关的所有信息(仅此而已)。HJB方程为我们提供了代价函数的优化条件,给了我们一个强大的算法工具。
+
+在本章中,我们将探索另一个非常自然的想法:让我们用某些决策变量来参数化一个控制器,然后直接搜索这些决策变量以实现任务和/或优化性能目标。这种方法的一个具体动机是(诚然有些轶事性质的)观察:通常简单的策略可以在复杂的机器人上表现得很好,即使面对潜在的复杂代价函数也是如此。
+
+我们将把这一大类方法称为``策略搜索'',或者当使用优化方法时,我们有时会使用``策略优化''。这个想法在控制界并没有得到那么多关注,可能是因为我们知道在许多相对简单的情况下它表现不佳。但近年来由于``策略梯度''算法在强化学习(RL)中的经验性成功,它又变得非常流行。本章包括对RL策略梯度算法的``基于模型''版本的讨论;我们将在后续章节描述它们的``无模型''版本。
+
+
+\section{问题表述}
+
+考虑一个静态全状态反馈策略:
+
+\begin{equation}
+u = \pi_{\alpha}(x),
+\end{equation}
+
+其中 $\pi$ 可能是一个非线性函数,而 $\alpha$ 是描述控制器的参数向量。控制器可能将时间作为输入,甚至可能有自己的内部状态,但让我们从这个简单形式开始。
+
+使用我们对加性代价的最优控制处方,我们可以从任何初始条件评估该控制器的性能,例如:
+
+\begin{equation}
+J_{\alpha}(x) = \int_0^{\infty} \ell(x(t), u(t))dt,
+\end{equation}
+
+约束条件为:$$\dot{x} = f(x, u), \quad u = \pi_{\alpha}(x), \quad x(0) = x.$$
+
+为了给每组策略参数 $\alpha$ 提供一个标量代价,我们还需要更多条件:不同初始条件的相对重要性。
+
+正如我们将在讨论随机最优控制时进一步阐述的那样,一个非常自然的选择——可以保留HJB递归结构的选择——是优化给定初始条件分布下的期望代价:
+
+\begin{equation}
+\min_{\alpha} \mathbb{E}_{x \sim X_0}[J_{\alpha}(x)],
+\end{equation}
+
+其中 $X_0$ 是初始条件 $x(0)$ 上的概率分布。
+
+
+\section{线性二次调节器(LQR)}
+
+为了开始思考直接在策略参数中搜索的问题,从一个我们熟悉且能很好理解的问题入手是很有帮助的。对于线性时不变系统的LQR问题,我们知道最优策略是线性函数:$$u = -Kx.$$到目前为止,我们总是通过求解Riccati方程来找到代价函数,然后推导出优化策略来间接获得 $K$。在这里,让我们研究将 $K$ 的元素作为决策变量进行参数化,并尝试直接优化期望代价函数的情况。
+
+
+\subsection{策略评估}
+
+首先,让我们对给定的 $K$ 评估目标。这一步被称为``策略评估''。如果我们使用均值为零、协方差为 $\Omega$ 的高斯分布作为初始条件分布,那么对于LQR有:
+
+\begin{equation}
+\mathbb{E}\left[\int_0^{\infty} [x^T Qx + u^T Ru]dt\right],
+\end{equation}
+
+约束条件为:$$\dot{x} = Ax + Bu, \quad u = -Kx, \quad x(0) \sim \mathcal{N}(0, \Omega).$$
+
+这个问题也被称为 $\mathcal{H}_2$ 最优控制问题\textsuperscript{[1]},因为这里的期望代价是从扰动输入(这里只是生成我们初始条件的脉冲)到性能输出(这里可以是例如 $z = \begin{bmatrix} Q^{1/2}x \\ R^{1/2}u \end{bmatrix}$)的线性系统的 $\mathcal{H}_2$ 范数。
+
+为了评估策略 $K$,让我们稍微重新整理代价函数,使用矩阵迹的性质:
+
+\begin{equation}
+x^T Qx + x^T K^T RKx = x^T (Q + K^T RK)x = \tr{(Q + K^T RK)xx^T},
+\end{equation}
+
+以及积分和期望的线性性质:
+
+\begin{equation}
+\mathbb{E}\left[\int_0^{\infty} \tr{(Q + K^T RK)xx^T}dt\right] = \tr{(Q + K^T RK)\mathbb{E}\left[\int_0^{\infty} xx^T dt\right]}.
+\end{equation}
+
+对于任何给定的初始条件,闭环动力学的解由矩阵指数给出:
+
+\begin{equation}
+x(t) = e^{(A-BK)t}x(0).
+\end{equation}
+
+对于初始条件分布,我们有:
+
+\begin{equation}
+\mathbb{E}[x(t)x(t)^T] = e^{(A-BK)t} \mathbb{E}[x(0)x(0)^T] e^{(A-BK)^T t} = e^{(A-BK)t} \Omega e^{(A-BK)^T t},
+\end{equation}
+
+这只是 $t$ 的对称矩阵函数。这个函数的积分,记为 $X$,表示闭环响应的期望``能量'':
+
+\begin{equation}
+X = \mathbb{E}\left[\int_0^{\infty} xx^T dt\right].
+\end{equation}
+
+假设 $K$ 是稳定的, $X$ 可以作为Lyapunov方程的(唯一)解来计算:
+
+\begin{equation}
+(A - BK)X + X(A - BK)^T + \Omega = 0.
+\end{equation}
+
+最后,策略评估的总值为:
+
+\begin{equation}
+\mathbb{E}_{x \sim \mathcal{N}(0,\Omega)}[J_K(x)] = \tr{(Q + K^T RK)X}. \tag{11.1}
+\end{equation}
+
+
+\subsection{$K$ 中的非凸目标}
+
+不幸的是,Lyapunov方程代表了(对 $K, X$ 这一对变量的)非线性约束。确实,当存在3个或更多状态变量时,即使稳定线性系统的控制器集合在参数 $K$ 中也可以是非凸的\textsuperscript{[2]}。
+
+\begin{example}[稳定化 $K$ 的集合可以是非凸的]
+\label{ex:nonconvex}
+以下示例来自\textsuperscript{[2]}。考虑一个离散时间线性系统,其中 $A = I_{3 \times 3}$, $B = I_{3 \times 3}$。由以下给出的控制器
+
+$$K_1 = \begin{bmatrix} 1 & 0 & -10 \\ -1 & 1 & 0 \\ 0 & 0 & 1 \end{bmatrix} \text{ 和 } K_2 = \begin{bmatrix} 1 & -10 & 0 \\ 0 & 1 & 0 \\ -1 & 0 & 1 \end{bmatrix},$$
+
+都是该系统的稳定控制器($A - BK$ 的所有特征值都在复平面的单位圆内)。然而控制器 $\hat{K} = (K_1 + K_2)/2$ 有两个特征值在单位圆外。
+\end{example}
+
+由于实现有限总代价的控制器集合是非凸的,显然我们在这里考虑的代价函数也是非凸的。
+
+作为旁注,对于这个问题,我们实际上知道一种变量变换可以使问题凸化。让我们引入一个新变量 $Y = KX$。由于 $X$ 是半正定的,我们可以反推 $K = YX^{-1}$。现在我们可以重写优化问题:
+
+\begin{equation}
+\begin{aligned}
+\min_{X,Y} \quad & \tr{Q^{1/2}XQ^{1/2}} + \tr{R^{1/2}YX^{-1}Y^T R^{1/2}} \\
+\text{s.t.} \quad & AX - BY + XA^T - Y^T B^T + \Omega = 0, \\
+& X \succ 0.
+\end{aligned}
+\end{equation}
+
+目标函数中的第二项看起来是非凸的,但实际上是凸的。为了将其写成SDP,我们可以再用一个松弛变量 $Z$ 和Schur补来精确替换它\textsuperscript{[3]}:
+
+\begin{equation}
+\begin{aligned}
+\min_{X,Y,Z} \quad & \tr{Q^{1/2}XQ^{1/2}} + \tr{Z} \\
+\text{s.t.} \quad & AX - BY + XA^T - Y^T B^T + \Omega = 0, \\
+& \begin{bmatrix} Z & R^{1/2}Y \\ Y^T R^{1/2} & X \end{bmatrix} \succeq 0.
+\end{aligned}
+\end{equation}
+
+尽管如此,我们原来的问题是在原始参数化 $K$ 中进行搜索。如果目标在这些参数中是非凸的,那么我们应该如何进行搜索?
+
+
+\subsection{无局部极小值}
+
+虽然凸性足以保证优化景观没有局部极小值,但它实际上并不是必要条件。\textsuperscript{[2]} 证明了对于这个LQR目标,所有局部最优实际上都是全局最优。\textsuperscript{[4]} 扩展了这一分析,给出了更简单的分析并包含了收敛率。
+
+如何证明一个优化景观没有局部极小值(即使它可能是非凸的)?最流行的工具之一是使用著名的Polyak-Lojasiewicz (PL) 不等式来证明梯度主导性\textsuperscript{[5]}。对于一个优化问题
+
+\begin{equation}
+\min_{x \in \mathbb{R}^d} f(x),
+\end{equation}
+
+我们首先假设函数 $f$ 是 $L$-光滑的(Lipschitz梯度):
+
+\begin{equation}
+\forall x, x', \quad \|\nabla f(x') - \nabla f(x)\|_2 \leq L\|x' - x\|_2.
+\end{equation}
+
+然后我们称该函数满足PL不等式,如果对于某个 $\mu > 0$ 有以下成立:
+
+\begin{equation}
+\forall x, \quad \frac{1}{2}\|\nabla f(x)\|_F^2 \geq \mu(f(x) - f^*),
+\end{equation}
+
+其中 $f^*$ 是在最优处获得的值。换句话说,目标函数的梯度必须比二次函数的梯度增长得更快。然而,注意这里的距离是用 $f(x)$ 衡量的,而不是 $x$;我们不要求(也不意味着)最优解是唯一的。它清楚地表明,对于任何极小值 $x'$ 满足 $\nabla f(x') = 0$,由于左边为零,我们必须让右边也为零,所以 $x'$ 也是全局最优:$f(x') = f^*$。
+
+\begin{example}[无局部极小值的非凸函数]
+\label{ex:nonconvex_nolocal}
+考虑函数
+
+$$f(x) = x^2 + 3\sin^2(x).$$
+
+我们可以通过观察对于 $a = \frac{\pi}{4}$, $b = \frac{3\pi}{4}$,有
+
+$$f\left(\frac{a+b}{2}\right) = \frac{\pi^2}{4} + 3 \approx 5.47 > \frac{f(a) + f(b)}{2} = \frac{5\pi^2}{16} + \frac{3}{2} \approx 4.58.$$
+
+来确定该函数不是凸的。
+
+我们可以使用梯度来建立PL条件
+
+$$\nabla f(x) = 2x + 6\sin(x)\cos(x).$$
+
+我们可以通过以下方式确定该函数是 $L$-光滑的,其中 $L = 8$:
+
+$$\|\nabla f(b) - \nabla f(a)\|_2 = |2b - 2a + 6\sin(b-a)| \leq 8|b-a|,$$
+
+因为 $\sin(x) \leq x$。最后,我们有来自PL不等式的梯度主导性:
+
+$$\frac{1}{2}(2x + 6\sin(x)\cos(x))^2 \geq \mu(x^2 + 3\sin^2(x)),$$
+
+其中 $\mu = 0.175$。
+\end{example}
+
+\textsuperscript{[5]} 给出了在PL条件下梯度下降收敛到最优的收敛率。\textsuperscript{[4]} 证明了这里我们检查的LQR代价关于 $K$ 的梯度在代价函数的任何子水平集上都满足PL条件。
+
+
+\subsection{真正的梯度下降}
+
+上述结果表明,可以使用梯度下降来获得LQR的最优控制器 $K^*$。对于我们迄今为止看到的变体(我们知道模型的情况),我绝对建议求解Riccati方程是更好的算法;它更快、更鲁棒,没有步长等参数需要调整。但当我们将其视为不完美算法的模型时,例如植物模型未给出且梯度是从噪声样本估计的情况下,梯度下降变得更有趣/可行。
+
+由于我们能够积分线性植物/控制器、二次代价和高斯初始条件,从而可以在(11.1)式中精确计算值函数,这是一种难得的精确性。我们还可以计算真正的梯度——这是我们在方法中应该追求但很少能达到的精确性的顶峰。梯度由下式给出:
+
+\begin{equation}
+\frac{\partial \mathbb{E}[J_K(x)]}{\partial K} = 2(RK - B^T P)X,
+\end{equation}
+
+其中 $P$ 满足另一个Lyapunov方程:
+
+\begin{equation}
+(A - BK)^T P + P(A - BK) + Q + K^T RK = 0.
+\end{equation}
+
+注意,强化学习中使用的``策略梯度''一词通常指的是我在上面暗示的略有不同的算法类别。在那些算法中,我们只使用策略的真正梯度,但通过采样来估计梯度中其余项。这些方法通常需要许多样本来估计我们在这里计算的梯度,并且应该比本章中的算法更弱(效率更低)。研究LQR梯度下降收敛的论文也开始探索这些情况。我们很快就会研究这些所谓的``无模型''策略搜索算法。
+
+
+\section{更多收敛结果和反例}
+
+LQR / $\mathcal{H}_2$ 控制是一个好的情况,其中我们知道对于直接在 $K$ 中参数化的目标,所有局部最优都是全局最优。\textsuperscript{[6]} 将此结果扩展到混合 $\mathcal{H}_2/\mathcal{H}_{\infty}$ 控制。\textsuperscript{[7]} 给出了表格(有限)MDP情况的最新处理。
+
+对于LQR,我们还知道使目标实际上凸化的控制器替代参数化,包括LMI公式和Youla参数化。它们在策略搜索设置中的效用最初在\textsuperscript{[8]} 中研究。
+
+不幸的是,我们不期望这些良好的性质在一般情况下成立。有许多邻近问题在原始参数中已知是非凸的。静态输出反馈的情况就是一个重要的例子。如果我们将植物模型扩展为包含(可能有限的)观测:$$\dot{x} = Ax + Bu, \quad y = Cx,$$那么直接在控制器上搜索 $u = -Ky$ 是NP-hard的\textsuperscript{[9]}。这一次,稳定化 $K$ 矩阵的集合可能不仅是非凸的,而且实际上是不连通的。我们可以看到一个简单的例子(这是我在与Alex Megretski的一次谈话中得到的)。
+
+\begin{example}[静态输出反馈的参数化]
+\label{ex:static_output}
+考虑单输入单输出LTI系统
+
+$$\dot{x} = Ax + Bu, \quad y = Cx,$$
+
+其中
+
+$$A = \begin{bmatrix} 0 & 0 & 2 \\ 1 & 0 & 0 \\ 0 & 1 & 0 \end{bmatrix}, \quad B = \begin{bmatrix} 1 \\ 0 \\ 0 \end{bmatrix}, \quad C = \begin{bmatrix} 1 & 1 & 3 \end{bmatrix}.$$
+
+这里线性静态输出反馈策略可以写成 $u = -ky$,带有单一标量参数 $k$。
+
+以下是闭环系统最大特征值(实部)作为 $k$ 函数的图。只有当这个最大值小于零时系统才是稳定的。你会发现稳定化 $k$ 的集合是一个不连通的集合。
+\end{example}
+
+还有许多其他已知的反例。\textsuperscript{[10]} 给出了一个特别简单的例子,包含两个状态的MDP。一个大开的疑问是深度网络参数化是否是一个好情况的例子。
+
+
+\section{基于轨迹的策略搜索}
+
+虽然我们不能期望梯度下降在一般情况下收敛到全局极小值,但尝试使用梯度下降来为更复杂的非线性控制问题寻找策略仍然是非常合理的。在一般形式中,这意味着优化
+
+\begin{equation}
+\min_{\alpha} \mathbb{E}_{x \sim X_0}[J_{\alpha}(x)],
+\end{equation}
+
+的第一步是使用大量 $N$ 个样本来估计
+
+\begin{equation}
+\frac{\partial}{\partial \alpha} \mathbb{E}_{x \sim X_0}[J_{\alpha}(x)].
+\end{equation}
+
+在LQR问题中,我们能够精确计算这些项;最大的简化来自于线性系统对高斯初始条件的响应保持高斯分布这一事实。对于更一般的非线性系统,这并不成立。那么我们应该怎么做?
+
+最常见/通用的技术(尽管它不是非常高效),是使用采样(Monte-Carlo)近似来近似期望代价函数
+
+\begin{equation}
+\mathbb{E}_{x \sim X_0}[J_{\alpha}(x)] \approx \frac{1}{N}\sum_{i=0}^{N-1} J_{\alpha}(x_i), \quad x_i \sim X_0.
+\end{equation}
+
+梯度很容易得到:
+
+\begin{equation}
+\frac{\partial}{\partial \alpha} \mathbb{E}_{x \sim X_0}[J_{\alpha}(x)] \approx \frac{1}{N}\sum_{i=0}^{N-1} \frac{\partial J_{\alpha}(x_i)}{\partial \alpha}, \quad x_i \sim X_0.
+\end{equation}
+
+随着我们增加 $N$,我们对这个估计准确性的信心会提高;有关置信区间的详细信息,请参见例如\textsuperscript{[11]}的4.2节。最乐观的人会说,只有梯度的噪声估计也是可以的——这导致了随机梯度下降,它可以有一些非常理想的性质。但它确实使算法更难分析和调试。
+
+使用Monte-Carlo估计器,总梯度更新只是关于特定初始条件梯度的求和 $\frac{\partial J_{\alpha}(x_i)}{\partial \alpha}$。但对于有限时域目标,这些正是我们在轨迹优化背景下已经研究过的梯度。它们可以使用伴随方法高效计算。不同之处在于,这里我们将 $\alpha$ 视为反馈控制器的参数,而之前我们将它们视为轨迹的参数,但这对于链式法则没有区别。
+
+\begin{example}[LQR:真正梯度 vs 近似梯度]
+\label{ex:lqr_gradient}
+\end{example}
+
+\begin{example}[摆锤摆起与平衡]
+\label{ex:pendulum}
+轨迹梯度下降
+\end{example}
+
+
+\subsection{无限时域目标}
+
+
+\subsection{全局优化的搜索策略}
+
+为了对抗局部极小值...进化策略...
+
+
+\section{策略迭代}
+
+在Lyapunov分析一章中,我们还探索了一些控制设计技术。其中一种甚至直接参数化了控制器(作为多项式反馈),并使用交替在策略评估和策略优化之间切换。另一种生成了最优代价函数的下界。
+
+即将推出...
+
+
+\section*{参考文献}
+
+\begin{enumerate}
+\item Ben M. Chen, ``$\mathcal{H}_2$ {Optimal} {Control}'', \textit{Encyclopedia of {Systems} and {Control}}, pp. 515--520, 2015.
+
+\item Maryam Fazel, Rong Ge, Sham M. Kakade, Mehran Mesbahi, ``Global Convergence of Policy Gradient Methods for the Linear Quadratic Regulator'', \textit{International Conference on Machine Learning}, 2018.
+
+\item Erik A Johnson, Baris Erkus, ``Dissipativity and performance analysis of smart dampers via LMI synthesis'', \textit{Structural Control and Health Monitoring}, vol. 14, no. 3, pp. 471--496, 2007.
+
+\item Hesameddin Mohammadi, Armin Zare, Mahdi Soltanolkotabi, Mihailo R Jovanovi\'{c}, ``Global exponential convergence of gradient methods over the nonconvex landscape of the linear quadratic regulator'', \textit{2019 IEEE 58th Conference on Decision and Control (CDC)}, pp. 7474--7479, 2019.
+
+\item Hamed Karimi, Julie Nutini, Mark Schmidt, ``Linear convergence of gradient and proximal-gradient methods under the polyak-\l{}ojasiewicz condition'', \textit{Joint European Conference on Machine Learning and Knowledge Discovery in Databases}, pp. 795--811, 2016.
+
+\item Kaiqing Zhang, Bin Hu, Tamer Basar, ``Policy Optimization for $\mathcal{H}_2$ Linear Control with $\mathcal{H}_{\infty}$ Robustness Guarantee: Implicit Regularization and Global Convergence'', \textit{Proceedings of the 2nd Conference on Learning for Dynamics and Control}, vol. 120, pp. 179--190, 2020.
+
+\item Alekh Agarwal, Sham M. Kakade, Jason D. Lee, Gaurav Mahajan, ``On the Theory of Policy Gradient Methods: Optimality, Approximation, and Distribution Shift'', 2020.
+
+\item John Roberts, Ian Manchester, Russ Tedrake, ``Feedback Controller Parameterizations for Reinforcement Learning'', \textit{Proceedings of the 2011 IEEE Symposium on Adaptive Dynamic Programming and Reinforcement Learning (ADPRL)}, 2011.
+
+\item Vincent Blondel, John N Tsitsiklis, ``{NP}-hardness of some linear control design problems'', \textit{SIAM journal on control and optimization}, vol. 35, no. 6, pp. 2118--2127, 1997.
+
+\item Jalaj Bhandari, Daniel Russo, ``Global {Optimality} {Guarantees} {For} {Policy} {Gradient} {Methods}'', \textit{arXiv:1906.01786} [cs, stat], 2020.
+
+\item Reuven Y Rubinstein, Dirk P Kroese, ``Simulation and the Monte Carlo method'', \textit{John Wiley \& Sons}, vol. 10, 2016.
+\end{enumerate}
+

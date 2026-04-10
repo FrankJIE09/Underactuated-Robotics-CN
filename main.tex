@@ -1,0 +1,189 @@
+\documentclass[UTF8,a4paper,12pt]{ctexbook}
+
+\usepackage{amsmath,amssymb,amsthm,graphicx,hyperref,bm,listings,float}
+\usepackage{geometry}
+\usepackage{tocloft}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{appendix}
+
+\geometry{a4paper,margin=2.5cm,top=3cm,bottom=2.5cm}
+
+% 页面设置
+\setlength{\headheight}{15pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE,RO]{\thepage}
+\fancyhead[LO,RE]{\leftmark}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% 章节标题格式 - 修复中文标题间距问题
+\titleformat{\chapter}[display]
+  {\normalfont\huge\bfseries\centering}
+  {\chaptertitlename\ \thechapter}{20pt}{\Huge}
+\titleformat{\section}
+  {\normalfont\Large\bfseries}
+  {\thesection}{1em}{}
+\titleformat{\subsection}
+  {\normalfont\large\bfseries}
+  {\thesubsection}{1em}{}
+
+% 修复中文章节标题的间距问题
+\ctexset{
+    chapter = {
+        beforeskip = 0pt,
+        afterskip = 40pt,
+        format = \huge\bfseries,
+    },
+    section = {
+        beforeskip = 20pt plus 5pt minus 5pt,
+        afterskip = 10pt plus 2pt minus 2pt,
+        format = \Large\bfseries,
+    },
+    subsection = {
+        beforeskip = 15pt plus 3pt minus 3pt,
+        afterskip = 5pt plus 1pt minus 1pt,
+        format = \large\bfseries,
+    }
+}
+
+% 目录深度
+\setcounter{tocdepth}{2}
+\setcounter{secnumdepth}{2}
+
+% 超链接设置
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue,
+    bookmarksopen=true,
+    bookmarksnumbered=true
+}
+
+% 定理环境
+\theoremstyle{definition}
+\newtheorem{theorem}{定理}[chapter]
+\newtheorem{lemma}{引理}[chapter]
+\newtheorem{definition}{定义}[chapter]
+\newtheorem{example}{示例}[chapter]
+\newtheorem{exercise}{练习}[chapter]
+
+% 自定义命令 - 矩阵和向量
+\newcommand{\mat}[1]{\mathbf{#1}}
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\x}{\vect{x}}
+\newcommand{\u}{\vect{u}}
+\newcommand{\y}{\vect{y}}
+\newcommand{\q}{\vect{q}}
+\newcommand{\w}{\vect{w}}
+\newcommand{\v}{\vect{v}}
+\newcommand{\f}{\vect{f}}
+\newcommand{\g}{\vect{g}}
+\newcommand{\C}{\mat{C}}
+\newcommand{\A}{\mat{A}}
+\newcommand{\B}{\mat{B}}
+\newcommand{\D}{\mat{D}}
+\newcommand{\G}{\mat{G}}
+\newcommand{\M}{\mat{M}}
+\newcommand{\I}{\mat{I}}
+\newcommand{\norm}[1]{\|#1\|}
+
+\begin{document}
+
+% 封面
+\begin{titlepage}
+\begin{center}
+\vspace*{3cm}
+
+{\Huge\bfseries 欠驱动机器人学}\\[1.5cm]
+{\Large\bfseries ——算法与实现}\\[2cm]
+{\large 中文译本}\\[3cm]
+
+\vfill
+
+{\large 原著作者：}\\[0.5cm]
+{\large Russ Tedrake}\\
+{\small MIT计算机科学与人工智能实验室}\\[1.5cm]
+
+{\large 翻译：AI辅助翻译}\\
+{\large 校对：\href{https://github.com/FrankJIE09}{FrankJIE09}}\\
+{\small\url{https://github.com/FrankJIE09/Underactuated-Robotics-CN}}\\[1.5cm]
+
+\vfill
+
+{\large \today}
+
+\end{center}
+\end{titlepage}
+
+% 目录
+\frontmatter
+\tableofcontents
+\newpage
+
+% 正文
+\mainmatter
+
+% 包含所有章节
+\chapter{全驱动与欠驱动系统}
+\input{chapters/01-全驱动与欠驱动系统.tex}
+
+\chapter{简单摆}
+\input{chapters/02-简单摆.tex}
+
+\chapter{杂技机器人、小车-摆杆与四旋翼}
+\input{chapters/03-杂技机器人小车摆杆与四旋翼.tex}
+
+\chapter{行走与奔跑的简单模型}
+\input{chapters/04-行走与奔跑的简单模型.tex}
+
+\chapter{高自由度腿式机器人}
+\input{chapters/05-高自由度腿式机器人.tex}
+
+\chapter{随机性模型系统}
+\input{chapters/06-随机性模型系统.tex}
+
+\chapter{动态规划}
+\input{chapters/07-动态规划.tex}
+
+\chapter{线性二次调节器}
+\input{chapters/08-线性二次调节器.tex}
+
+\chapter{李雅普诺夫分析}
+\input{chapters/09-李雅普诺夫分析.tex}
+
+\chapter{轨迹优化}
+\input{chapters/10-轨迹优化.tex}
+
+\chapter{策略搜索}
+\input{chapters/11-策略搜索.tex}
+
+\chapter{作为搜索的运动规划}
+\input{chapters/12-作为搜索的运动规划.tex}
+
+\chapter{反馈运动规划}
+\input{chapters/13-反馈运动规划.tex}
+
+\chapter{鲁棒与随机控制}
+\input{chapters/14-鲁棒与随机控制.tex}
+
+\chapter{输出反馈}
+\input{chapters/15-输出反馈.tex}
+
+\chapter{极限环算法}
+\input{chapters/16-极限环算法.tex}
+
+\chapter{接触中的规划与控制}
+\input{chapters/17-接触中的规划与控制.tex}
+
+\chapter{系统辨识}
+\input{chapters/18-系统辨识.tex}
+
+\chapter{状态估计}
+\input{chapters/19-状态估计.tex}
+
+\chapter{无模型策略搜索}
+\input{chapters/20-无模型策略搜索.tex}
+
+\end{document}

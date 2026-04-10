@@ -1,0 +1,225 @@
+\documentclass[UTF8,a4paper]{ctexart}
+
+% 基础数学包
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+
+% 图形和页面设置
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{hyperref}
+
+% 页面设置
+\geometry{margin=2.5cm}
+
+% 定理环境定义
+\newtheorem{theorem}{定理}[section]
+\newtheorem{definition}{定义}[section]
+\newtheorem{example}{示例}[section]
+\newtheorem{exercise}{练习}[section]
+
+% 常用命令简化
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\mat}[1]{\mathbf{#1}}
+\newcommand{\trans}{^T}
+\newcommand{\inv}{^{-1}}
+\newcommand{\norm}[1]{\|#1\|}
+\newcommand{\diff}[2]{\frac{\partial #1}{\partial #2}}
+\newcommand{\ddt}{\frac{d}{dt}}
+\newcommand{\x}{\vect{x}}
+\newcommand{\u}{\vect{u}}
+\newcommand{\q}{\vect{q}}
+
+\title{第17章：接触中的规划与控制}
+\author{Russ Tedrake 著 \quad 中文翻译}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{引言}
+
+到目前为止，我们已经为"光滑"系统开发了一套相当强大的规划与控制工具箱——这些系统的运动方程由处处光滑的函数 $\dot{\x} = f(\x, \u)$ 描述。但我们对简单腿部机器人模型的讨论说明了，与环境建立和断开接触的动力学更为复杂——这些通常被建模为具有碰撞事件处冲击不连续性和接触期间约束动力学（软约束或硬约束）的混合动力学。
+
+我对本章的目标是将我们的计算工具扩展到这种更丰富的模型类别。我们的许多核心工具仍然有效：轨迹优化、李雅普诺夫分析（例如，使用平方和）以及LQR都有自然的等价形式。
+
+让我们从一个热身练习开始：无轮缘轮的轨迹优化。我们基本上已经有了所需的一切，这将为我们在本章中推广我们的方法奠定良好的基础。
+
+\begin{example}[无轮缘轮的轨迹优化]
+
+\textit{图17.1 - 无轮缘轮。支撑腿的方向 $\theta$ 从垂直轴顺时针测量。}
+
+无轮缘轮是我们最简单的被动动态行走者示例；它没有控制输入，但表现出被动稳定的滚动固定点。我们也已经看到，轨迹优化可以用作寻找光滑被动系统极限环的工具，例如通过构建直接配置问题：
+
+\begin{align}
+\text{寻找 } & \x[\cdot], h \quad \text{满足} \\
+& \text{配置约束}(\x[n], \x[n+1], h), \quad \forall n \in [0, N-1] \nonumber \\
+& \x[0] = \x[N], \nonumber \\
+& h_{\min} \leq h \leq h_{\max}, \nonumber
+\end{align}
+
+其中 $h$ 是轨迹断点之间的时间步长。
+
+结果发现，将其应用于无轮缘轮是相当直接的。我们仍然希望找到周期性轨迹，但现在必须考虑碰撞事件。我们可以通过修改周期性条件来做到这一点。让我们强制初始状态在碰撞之后，最终状态在碰撞之前，并通过碰撞方程确保它们彼此相关：
+
+\begin{align}
+\text{寻找 } & \x[\cdot], h \quad \text{满足} \\
+& \text{配置约束}(\x[n], \x[n+1], h), \quad \forall n \in [0, N-1] \nonumber \\
+& \theta[0] = \gamma - \alpha, \nonumber \\
+& \theta[N] = \gamma + \alpha, \nonumber \\
+& \dot{\theta}[0] = \dot{\theta}[N] \cos(2\alpha), \nonumber \\
+& h_{\min} \leq h \leq h_{\max}. \nonumber
+\end{align}
+
+虽然对于这个简单的例子可能不需要（因为动力学足够有限），但为了完整性，还应该添加约束以确保中间点没有一个处于接触状态，
+\begin{equation}
+\gamma - \alpha \leq \theta[n] < \gamma + \alpha, \quad \forall n \in [1, N-1].
+\end{equation}
+
+结果是一个简单干净的数值算法，用于寻找无轮缘轮的滚动极限环解。请尝试运行它。
+
+无轮缘轮的特定情况相当简洁。但在我们将其应用于指南针步态、带膝指南针步态、弹簧加载倒立摆等之前，我们应该停下来找出一种更通用的形式。
+\end{example}
+
+\section{（自治）混合系统}
+
+回想一下我们是如何对简单腿部机器人进行动力学建模的。首先，我们为每个可能的接触配置独立地推导了运动方程——例如，在弹簧加载倒立摆（SLIP）模型中，我们有一套方程控制飞行阶段质量的位置 $(x, y)$，以及一套完全独立的用极坐标 $(r, \theta)$ 描述的站立阶段方程。然后我们做了一点额外的工作来描述这些模型之间的转换——例如，在SLIP中，当脚第一次接触地面时，我们从飞行过渡到站立。在模拟这个模型时，这意味着我们有一个离散"事件"发生在脚碰撞的瞬间，机器人状态有一个立即的不连续变化（在这种情况下，我们甚至改变了状态变量）。
+
+混合系统的语言为我们提供了描述这种形式系统的丰富语言，以及分析和控制它们的一套工具。"混合系统"这个术语有点超载，这里我们使用"混合"来表示离散和连续时间，我们在这里考虑的特定系统有时被称为自治混合系统，因为内部动力学可以引起离散变化而不需要外部输入$^\dagger$。在混合系统表述中，我们通过一组模式来描述一个系统，每个模式由（理想情况下光滑的）连续动力学描述，一组守卫（这里是连续函数），其零水平集描述了触发事件的条件，以及一组重置，描述了由守卫触发的状态的离散更新。每个守卫与特定模式相关联，一个模式可以有多个守卫。每个守卫最多有一个重置。你偶尔会听到守卫被称为"见证函数"，因为它们在仿真中扮演这个角色，重置有时被称为"过渡函数"。
+
+对于混合系统，我喜欢在脑海中保持的图像如下所示，一个简单的机器人脚后跟撞击地面的例子。混合系统的解轨迹在每个模式中有一条连续轨迹，当轨迹碰到守卫的零水平集时（这里脚后跟与地面之间的距离变为零），用重置描述状态变量的离散变化。
+
+\textit{图17.2 - 将接触建模为混合系统。}
+
+对于这个机器人脚，我们可以将动力学分解为不同的模式：(1) 脚在空中，(2) 只有脚跟在地上，(3) 脚跟和脚尖都在地上，(4) 只有脚尖在地上（推离）。更一般地，我们将模式 $i$ 的动力学写为 $f_i$，将信号从模式 $i$ 转换到模式 $j$ 的守卫写为 $\phi_{i,j}$（其中 $\phi_{i,j}(\x_i) > 0$ 在模式 $i$ 内部），将从 $i$ 到 $j$ 的重置映射写为 $\Delta_{i,j}$，如下图所示：
+
+\textit{图17.3 - 混合系统的语言：模式、守卫和重置映射。}
+
+\subsection{混合轨迹优化}
+
+使用更通用的模式、守卫和重置的语言，我们可以开始构建"混合轨迹优化"问题。在混合轨迹优化中，有一个主要区别：一种是模式序列预先已知，优化只是试图求解连续时间轨迹；另一种是优化还必须发现模式序列。
+
+\subsubsection*{给定固定模式序列}
+
+对于模式序列固定的情况，混合轨迹优化可以简单到将多个单独的数学程序拼接成一个数学程序，边界条件约束用于强制执行守卫/重置约束。使用简写 $\x_k$ 表示序列中第 $k$ 段的状态，$m_k$ 表示第 $k$ 段中的模式，我们可以写出：
+
+\begin{align}
+\text{寻找 } & \x_k[\cdot], h_k \quad \forall k \quad \text{满足} \\
+& \x_0[0] = \x_0, \nonumber \\
+& \forall k, \forall n_k \in [0, N_k-1], \text{ 配置约束}_{m_k}(\x_k[n_k], \x_k[n_k+1], h_k[n_k]), \nonumber \\
+& \quad \quad h_{\min} \leq h_k[n_k] \leq h_{\max}, \nonumber \\
+& \forall k \in [0, K-1], \quad \phi_{m_k, m_{k+1}}(\x_k[N_k]) = 0, \nonumber \\
+& \quad \quad \x_{k+1}[0] = \Delta_{m_k, m_{k+1}}(\x_k[N_k]), \nonumber \\
+& \forall k, n_k, m \in G, \quad \phi_{m_k, m}(\x_k[n_k]) > 0. \nonumber
+\end{align}
+
+最后一行的约束确保没有轨迹与未调度的守卫相交，$G$ 用于列出除调度守卫之外的所有守卫和时间元组 $(k, n_k, m)$。然后很自然地添加控制输入（作为额外的决策变量），以及添加目标和更多约束。
+
+\begin{example}[篮球技巧投篮]
+作为这种混合轨迹优化的简单示例，我想看看我们是否能构建搜索优化初始条件的问题，以实现篮球"技巧投篮"。快速搜索为这个视频提供了灵感。
+
+让我们从更简单开始——只需一个"弹跳传球"。我们可以用一些非常简单的动力学捕捉（在平面内，忽略旋转）弹跳球的动力学：
+\begin{equation}
+\q = \begin{bmatrix} x \\ z \end{bmatrix}, \quad \ddot{\q} = \begin{bmatrix} 0 \\ -g \end{bmatrix}.
+\end{equation}
+
+在任何没有接触的持续时间为 $h$ 的时间间隔内，我们实际上可以完美地积分这些动力学：
+\begin{equation}
+\q(t+h) = \begin{bmatrix} x(t) + h\dot{x}(t) \\ z(t) + h\dot{z}(t) - \frac{1}{2}gh^2 \\ \dot{x}(t) \\ \dot{z}(t) - hg \end{bmatrix}.
+\end{equation}
+
+对于弹跳传球，我们只考虑与地面的碰撞，所以我们有一个守卫 $\phi(\x) = z$，当 $z = 0$ 时触发，以及一个重置映射，假设弹性碰撞，恢复系数为 $e$：
+\begin{equation}
+\x^+ = \Delta(\x^-) = \begin{bmatrix} x^- & z^- & \dot{x}^- & -e\dot{z}^- \end{bmatrix}^T.
+\end{equation}
+
+我们将问题表述为：给定初始球位置 $(x=0, z=1)$，最终球位置在4米外 $(x=4, z=1)$，找到在5秒内实现该目标的初始速度。显然，这意味着 $\dot{x}(0) = 4/5$。有趣的问题是——$\dot{z}(0)$ 应该是多少？有多个解——涉及不同次数的弹跳。我们可以用简单的混合轨迹优化找到所有这些解，使用每个弹跳次数有两个可能解的观察结果——一个以正 $\dot{z}(0)$ 开始，一个以负 $\dot{z}(0)$ 开始。
+
+\textit{图17.4 - 寻找"弹跳传球"解的轨迹优化。我已绘制了为2、3或4次弹跳找到的所有解……但我认为如果你在球场上使用这个，最好只坚持一次弹跳。}
+
+现在让我们尝试技巧投篮。我将把目标移到 $\x_f = -1\text{m}, z_f = 3\text{m}$，并在 $x=0$ 处引入一堵垂直墙，将初始条件移回 $\x_0 = -0.25\text{m}$。现在必须考虑球旋转的碰撞动力学在附录中。第一次弹跳是对墙，第二次是对地板。我还将约束最终速度向下（必须从上方接近篮筐）。试试看。
+
+\textit{图17.5 - "技巧投篮"的轨迹优化。只沾网底！观众疯了！}
+
+在这个示例中，我们可以在每个段内解析地积分动力学。这是例外，不是规则。但你可以采取相同的步骤，只需多一点代码来使用，例如，直接转录或配置，在每个段中有多个断点。
+\end{example}
+
+\subsubsection*{直接打靶法}
+
+也可以通过守卫/重置映射取梯度来在单次射击中优化轨迹。这种方法不需要显式的模式序列，但容易陷入局部极小值（因为没有梯度将轨迹"拉"向名义轨迹未访问的守卫）。
+
+为了实现这一点，我们需要对轨迹参数的代价梯度。我们之前开发的用于使用伴随方法（例如"时间反向传播"）计算梯度的方法可以组合起来处理混合情况。推导几乎和使用连续伴随方程求解（从最终时间向前）连续模式，以及使用离散伴随方程处理跳跃不连续性一样简单。唯一的细节是我们还必须考虑相对于接触时间的变化；这个梯度通常被称为"跳跃矩阵"。
+
+考虑我们上面的规范混合系统图中具有两个模式和一个转换的情况。那么可以将总代价写为
+\begin{equation}
+J_\alpha = \int_0^{t_c^-} \ell_1(\x_1, \u_\alpha) dt + \int_{t_c^+}^{t_f} \ell_2(\x_2, \u_\alpha) dt,
+\end{equation}
+\begin{equation}
+\dot{\x}_1 = f_1(\x_1, \u_\alpha), \quad \dot{\x}_2 = f_2(\x_2, \u_\alpha), \quad \x_2(t_c^+) = \Delta_{1,2}(\x_1(t_c^-)).
+\end{equation}
+
+我们希望对轨迹参数 $\alpha$ 取 $J$ 的梯度。第一和第二积分的梯度正是熟悉的连续时间情况，但第二积分必须用 $\frac{\partial}{\partial \alpha} \x_2(t_c^+)$ 初始化，这应该通过离散转换与 $\frac{\partial}{\partial \alpha} \x_1(t_c^-)$ 相关。重要的点是要捕捉这个转换不仅依赖于 $\x$，而且依赖于 $t_c$，这两者都依赖于 $\alpha$。
+
+\subsection{推导混合模型：最小坐标与浮动基坐标}
+
+为了以这种形式推导运动方程，有一些工作要做。你还记得我们如何为无轮缘轮和指南针步态示例做的吗？在这两种情况下，我们假设恰好一只脚附着在地面上，不会滑动，这允许我们写出拉格朗日函数，就好像有一个销钉关节将脚连接到地面以获得运动方程。对于SLIP模型，我们使用具有不同状态表示的单独拉格朗日方程推导飞行阶段和站立阶段。我将这描述为最小坐标建模方法——它优雅，并且有一些重要的计算优势，我们将在下面的算法中体会到。但工作量很大！例如，如果我们还想考虑无轮缘轮脚接触中的摩擦，我们就必须推导另一组方程来描述滑动模式（例如，添加一个沿斜坡移动脚的棱柱关节），加上计算给定状态接触力的守卫和距离摩擦锥边界的守卫，等等。
+
+幸运的是，有一种替代的建模方法可以推导接触的模型、守卫和重置，它更通用（尽管它使每个模式的动力学更复杂）。我们可以在浮动基坐标中对机器人建模——我们添加一个虚构的六自由度"浮动基"关节，将机器人的某部分连接到世界（在平面模型中，我们只使用三个自由度，例如 $(x, z, \theta)$）。我们可以一次性推导浮动基机器人的运动方程，不考虑接触，然后添加作为接触力应用于物体的额外约束。得到的机械手方程采用形式
+\begin{equation}
+\mat{M}(\q)\ddot{\q} + \mat{C}(\q, \dot{\q})\dot{\q} = \vect{\tau}_g(\q) + \mat{B}\u + \sum_i \mat{J}_i^T(\q)\vect{\lambda}_i,
+\end{equation}
+其中 $\vect{\lambda}_i$ 是约束力，$\mat{J}_i$ 是约束雅可比。方便的是，如果接触方程中的守卫函数是距离接触的符号距离 $\phi_i(\q)$，那么这个雅可比简单地就是 $\mat{J}_i(\q) = \frac{\partial \phi_i}{\partial \q}$。我为常见情况（位置约束、速度约束、冲击方程等）编写了基本推导在附录中。这里重要的是理解这是支配模式、守卫和重置的方程的另一种表述，但它不再是最小坐标系——运动方程是用 $2N$ 个状态变量写的，但系统可能实际上被约束为沿更低维流形演化（如果我们用三个构型变量为浮动基写出无轮缘轮方程，它仍然只在站立期间绕脚尖旋转，并且在摩擦锥内部）。这将对我们的算法产生影响。
+
+请注意，使用直接配置方法处理在浮动基坐标中参数化的系统并具有额外接触约束的系统有一些微妙之处——直接配置的朴素实现可能没有足够的样条自由度来满足节点点和配置点处的动力学约束。文献[1]展示了直接配置到约束系统的自然扩展；并更完整地描述了将接触力参数化为决策变量的优势。
+
+为了完整性，你可能还会听到最大坐标这个术语。这是极端情况，其中机器人中的每个刚体都用自己的浮动基参数化，甚至机器人关节也是作为将连杆保持在一起的约束实现的。这已被一些著名的仿真引擎使用（例如开放动力学引擎），可能对某些计算方法有优势。但对于我们的目的，在浮动基坐标中使用动力学通常更有效。
+
+\subsection{事件间的离散控制}
+
+在我们讨论SLIP跑步机器人模型的控制时，我们介绍了一种令人惊讶但简单有效的方法来实现在每个周期只进行一次控制决策的"死拍"控制器。这个想法有一个自然的推广，适用于更一般的混合系统……
+
+\subsection{混合LQR}
+
+即将推出（参见文献[2]）。
+
+\subsection{混合李雅普诺夫分析}
+
+即将推出（参见文献[3, 4]）。
+
+\section{接触隐式轨迹优化}
+
+即将推出。（首先，参见文献[5]或文献[6]以获取近期综述）。
+
+\section{练习}
+
+\begin{exercise}[寻找指南针步态极限环]
+在这个练习中，我们使用轨迹优化来识别指南针步态的极限环。我们使用一个相当通用的方法：机器人动力学用浮动基坐标描述，摩擦接触被准确建模。你被要求编写此优化问题所需的许多约束：
+
+\begin{enumerate}
+\item[(a)] 在所有断点处强制执行支撑脚与地面之间的接触。
+\item[(b)] 在初始时刻强制执行摆动脚与地面的接触。
+\item[(c)] 在所有断点处防止摆动脚穿透地面。（在此分析中，我们将忽略摆动脚经过支撑脚时产生的摩擦。）
+\item[(d)] 在所有断点处确保支撑脚处的接触力位于摩擦锥内。
+\item[(e)] 确保摆动脚与地面碰撞产生的冲量位于摩擦锥内。
+\end{enumerate}
+\end{exercise}
+
+\section*{参考文献}
+
+\begin{enumerate}
+\item Michael Posa and Scott Kuindersma and Russ Tedrake, "Optimization and stabilization of trajectories for constrained dynamical systems", \textit{Proceedings of the International Conference on Robotics and Automation (ICRA)}, pp. 1366-1373, May, 2016.
+
+\item Ian R. Manchester and Uwe Mettin and Fumiya Iida and Russ Tedrake, "Stable Dynamic Walking Over Uneven Terrain", \textit{The International Journal of Robotics Research (IJRR)}, vol. 30, no. 3, pp. 265-279, January 24, 2011.
+
+\item Ian R. Manchester, "Transverse Dynamics and Regions of Stability for Nonlinear Hybrid Limit Cycles", \textit{Proceedings of the 18th IFAC World Congress}, extended version available online: arXiv:1010.2241 [math.OC], Aug-Sep, 2011.
+
+\item Ian R. Manchester and Mark M. Tobenkin and Michael Levashov and Russ Tedrake, "Regions of Attraction for Hybrid Limit Cycles of Walking Robots", \textit{Proceedings of the 18th IFAC World Congress}, extended version available online: arXiv:1010.2247 [math.OC], 2011.
+
+\item Michael Posa and Cecilia Cantu and Russ Tedrake, "A Direct Method for Trajectory Optimization of Rigid Bodies Through Contact", \textit{International Journal of Robotics Research}, vol. 33, no. 1, pp. 69-81, January, 2014.
+
+\item Patrick M Wensing and Micheal Posa and Yue Hu and Adriend Escande and Nicolas Mansard and Andrea Del Prete, "Optimization-based control for dynamic legged robots", arXiv preprint arXiv:2211.11644, 2022.
+\end{enumerate}
+
+\end{document}

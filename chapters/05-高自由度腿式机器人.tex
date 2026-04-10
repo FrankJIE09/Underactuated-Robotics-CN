@@ -1,0 +1,246 @@
+
+
+上一章描述的被动动态行走器和跳跃机器人捕捉了腿式运动的基本动力学——本质上是非线性的动力学，并且由于与环境建立和断开接触而产生的脉冲事件。但如果你开始阅读关于类人机器人或多足机器人（如四足机器人）的文献，那么你会发现一组截然不同的想法占据中心位置：如"零力矩点"和落脚规划等概念。本章的目标是深入这个世界。
+
+也许关于复杂（高自由度）腿式机器人世界最令人惊讶的事情之一是对简单模型在估计、规划和控制中的主导使用。当你有足够的自由度以将脚移动（在一定程度上）独立于身体移动时，这些抽象变得有价值。
+
+由于我们的机器人变得更加复杂，我需要一些更强的符号表示。在Drake中，我们使用字母符号表示法并在此为其空间代数定义运动学、微分运动学（速度）以及力的计算。
+
+\section{一个思想实验}
+
+让我们开始讨论一个可能看起来与腿式机器人世界相距甚远的模型，但我认为这是一种思考问题的非常有用的方式。
+
+\subsection{航天器模型}
+
+想象你有一个在重力场中被建模为单个刚体的飞行器，上面附着了一些"力推进器"。我们将描述刚体在世界坐标系$^WX^B$中的位姿，参数化为其位置$(x,z)$和方向$\theta$，并取质心位于这个体坐标系的原点。从质心到推进器$i$在世界坐标系中的向量由$^Bp^{Bi}_W$给出，产生运动方程：
+\begin{align}
+m\ddot{x} &= \sum_i f^{Bi}_{Wx}, \\
+m\ddot{z} &= \sum_i f^{Bi}_{Wz} - mg, \\
+I\ddot{\theta} &= \sum_i [\ ^Bp^{Bi}_W \times f^{Bi}_W \ ]_y,
+\end{align}
+其中我用$f^{Bi}_{Wx}$表示在体$B$上推进器$i$位置处施加的力的$x$分量，以世界坐标系表示，我们在最后一行取叉积的$y$轴分量。
+
+我们的目标是将航天器移动到期望的位置/方向并保持在那里。如果我们以$f^{Bi}_W$为输入，那么动力学是仿射的（线性的加上常数项）。因此，我们可以使用坐标变换加LQR甚至时变LQR来计划/跟踪期望轨迹以稳定可稳定的固定点。如果我添加额外的线性约束，例如限制$f_{min} \leq f^{Bi}_W \leq f_{max}$，那么我仍然可以使用线性模型预测控制（MPC）来计划和稳定期望运动。在大多数情况下，这是一个相对容易的控制问题。（注意，如果我的控制输入或输入约束依赖于方向$\theta$，问题会相当困难，但我们暂时不需要这个）。
+
+现在想象你只有少量推进器（假设两个），每个都有严重的输入约束。为了使事情更有趣，假设你可以移动推进器，因此$^Bv^{Bi}_W = \frac{d}{dt}\ ^Bp^{Bi}_W$成为额外的控制输入，但有一些重要的限制：你必须在推进器移动时关闭它们（例如$f^{Bi}_W \cdot \ ^Bv^{Bi}_W = 0$），并且移动推进器的速度有限$|^Bv^{Bi}_W| \leq v_{max}$。由于形式为$xy = 0$的约束是非凸的（下图中的红色区域表示$x \geq 0, y \geq 0$的可行集），这个问题现在由于这些约束而变得困难得多。
+
+我发现这是一个非常有用的思想练习；不知何故，我们的控制器需要做出一个有效的离散决策来关闭推进器并移动它。最优控制的框架应该支持这一点——你正在牺牲短期的控制权威损失来获得将推进器定位到你期望位置的长期好处，但我们还没有开发出能很好地处理这种离散加连续决策的工具。我们这里需要解决这个问题。
+
+不幸的是，虽然问题已经很困难，但我们需要再添加一些约束才能使其与腿式机器人相关。现在让我们假设推进器只能在某些位置开启，如下图所示：
+
+即使各个区域是凸的，这些区域的并集也不一定形成凸集。此外，这些位置通常在世界坐标系中表达，而不是机器人坐标系，例如
+\begin{equation}
+A\ ^Wp^{Ri}_W \leq b.
+\end{equation}
+
+\subsection{有（无质量）腿的机器人}
+
+在我看来，上面的带推进器的航天器问题是行走问题的核心组成部分。如果我们将行走机器人视为我们的单个刚体$B$，具有无质量的腿，那么脚完全就像可移动的推进器。如上所述，它们受到高度限制——它们只能在接触地面时产生力，并且（通常）它们只能在某些方向产生力，例如由"摩擦锥"描述（你可以推地面但不能拉地面，且库仑摩擦下平行于地面的力必须小于垂直于地面的力，由摩擦系数描述，例如$f^{CBi}_z \geq 0, |f^{CBi}_x| < \mu f^{CBi}_z$），其中$C$是接触坐标系。
+
+你可以将脚/推进器放在哪里的约束将取决于你腿的机构学，移动它们的速度将取决于腿的完整动力学——这些是很难处理的约束。但刚体$B$的实际动力学实际上仍然是仿射的，而且仍然简单！
+
+\section{质心动力学}
+
+我们思想实验中使用的特定方程并不限于单个体和无质量的腿。如果我们简单地将坐标$x, z$重新用于描述整个机器人（而不仅仅是单个体$B$的质心）质心的位置，并将$m$用于表示整个机器人的质量，那么前两个方程保持不变。质心是一个依赖于配置的质点，没有方向，但方向动力学的一个重要推广由质心动量矩阵$A(q)$给出，其中$A(q)\dot{q}$捕获机器人围绕质心的线性和角动量\cite{orin2013}。注意质心动力学仍然是仿射的——即使对于大型复杂的类人机器人——但质心动量动力学是非线性的。
+
+\subsection{冲击动力学}
+
+在上一章中，我们相对关注冲击动力学，以混合动力系统中的守卫特征化，例如在地面重置动力学。在那些模型中，我们使用脉冲地面反作用力（这些力瞬间无限大，但做有限的功）来解释避免与地面穿透所需的速度不连续变化。这个故事可以自然地扩展到质心的动力学。
+
+对于铰接式机器人，有许多可能的腿部策略可以影响质心的动力学。例如，如果机器人像无轮辋车轮一样用僵硬的腿撞击地面，那么碰撞点周围的角动量将守恒，但进入地面的任何动量都将丢失。然而，如果机器人有一个像SLIP模型一样的弹簧腿和无质量的脚趾，那么就不需要损失能量。
+
+许多高自由度腿式机器人使用的一种策略是保持质心以恒定速度，
+\begin{equation}
+\dot{z} = c \Rightarrow \ddot{z} = 0,
+\end{equation}
+并最小化围绕质心的角动量（这里$\ddot{\theta} = 0$）。使用这种策略，如果摆动的脚大致落在质心下方，那么即使使用僵硬的腿，碰撞中也没有能量耗散——所有动量都守恒。这通常（但不总是）证明忽略系统质心动力学中的冲击是合理的。
+
+\subsection{平坦地形的特殊情况}
+
+虽然不是唯一重要的情况，但我们的机器人在平坦或近平坦地形上行走是极其常见的。在这种情况下，即使机器人可能在多个地方接触地面（例如，两个脚跟和两个脚趾），质心动力学的约束也可以非常有效地总结。
+
+首先，在平坦地形上，$f^{Bi}_{Wz}$表示在接触点$i$垂直于表面的力。如果我们假设机器人只能推地面（而不能拉），那么这暗示着
+\begin{equation}
+\forall i, f^{Bi}_{Wz} \geq 0 \Rightarrow \sum_i f^{Bi}_{Wz} \geq 0 \Rightarrow \ddot{z} \geq -g.
+\end{equation}
+换句话说，如果我无法拉动地面，那么我的质心不能加速向地面运动的速度超过重力。
+
+此外，如果我们在地面上使用库仑摩擦模型，摩擦系数为$\mu$，那么
+\begin{equation}
+\forall i, |f^{Bi}_{Wx}| \leq \mu f^{Bi}_{Wz} \Rightarrow \sum_i |f^{Bi}_{Wx}| \leq \mu \sum_i f^{Bi}_{Wz} \Rightarrow |\ddot{x}| \leq \mu(\ddot{z} + g).
+\end{equation}
+
+例如，如果我保持质心高度以恒定速度，那么$\ddot{z} = 0$且$|\ddot{x}| \leq \mu g$；这是一个很好的提醒，如果你想在世界上移动，摩擦是多么重要。
+
+更好的是，让我们定义"压力中心"（CoP）为地面上的点，其中
+\begin{equation}
+x_{cop} = \frac{\sum_i \ ^Wp^{Bi}_{Wx} f^{Bi}_{Wz}}{\sum_i f^{Bi}_{Wz}},
+\end{equation}
+
+由于所有$\ ^Wp^{Bi}_{Wz}$在平坦地形上都相等，$z_{cop}$只是地形的高度。结果证明压力中心是一个"零力矩点"（ZMP）——我们将在下面证明的一个性质——力矩平衡方程给了我们CoP位置和CoM动力学之间的一个非常重要的关系：
+\begin{equation}
+(m\ddot{z} + mg)(x_{cop} - x) = (z_{cop} - z)m\ddot{x} - I\ddot{\theta}. \tag{1}
+\end{equation}
+
+如果我们使用上面提出的忽略碰撞动力学的策略，$\ddot{z} = \ddot{\theta} = 0$，结果就是著名的"ZMP方程"：
+\begin{equation}
+\ddot{x} = g\frac{(x - x_{cop})}{(z - z_{cop})}. \tag{2}
+\end{equation}
+
+所以压力中心的位置完全决定了质心的加速度，反之亦然！更重要的是，当$z - z_{cop}$是常数（质心保持在相对于地面的恒定高度）或遵循预定计划时，剩余关系是仿射的——这是我们可以以多种方式利用的一个性质。
+
+例如，我们可以很容易地将CoP的约束与$\ddot{x}$的约束联系起来。很容易从定义中验证CoP必须位于地面接触点的凸包内。因此，如果我们使用$\ddot{z} = \ddot{\theta} = 0$的策略，那么这直接暗示了给定地面接触位置时质心可能加速度的严格界限。
+
+\subsection*{一个旁注：零力矩点推导}
+
+零力矩点（ZMP）在当前的腿式机器人文献中非常频繁地被讨论。它也有一种不幸的倾向被一些困惑所包围；许多人以略有不同的方式定义了ZMP（例如参见\cite{goswami1999}的总结）。因此，在这里提供一个简单的推导是有意义的。
+
+首先让我们回顾一下，对于刚体系统，我总是可以将许多外力的贡献总结为物体上的单个力螺旋（力和扭矩）——这只是因为$F_i$项线性进入我们的运动方程。具体来说，任意点$A$的位置$p^A$：
+
+我可以将运动方程重写为
+\begin{align}
+m\ddot{x} &= \sum_i f^{Bi}_{Wx} = f^{net,A}_{Wx}, \\
+m\ddot{z} &= \sum_i f^{Bi}_{Wz} - mg = f^{net,A}_{Wz} - mg, \\
+I\ddot{\theta} &= \sum_i [\ ^Bp^{Bi}_W \times f^{Bi}_W \ ]_y = [\ ^Bp^A_W \times f^{net,A}_W \ ]_y + \tau^{net,A}_W,
+\end{align}
+其中$f^{net,A} = \sum_i f^{Bi}$且$\tau^{net,A}$的值依赖于位置$p^A$。对于某些$p^A$的选择，我们可以使$\tau^{net,A} = 0$。我们称这些点为ZMP，对于这些点我们有
+\begin{equation}
+[\ ^Bp^{ZMP}_W \times f^{net,ZMP}_W \ ]_y = \ ^Bp^{ZMP}_{Wz} f^{net,ZMP}_{Wx} - \ ^Bp^{ZMP}_{Wx} f^{net,ZMP}_{Wz} = \sum_i [\ ^Bp^{Bi}_W \times f^{Bi}_W \ ]_y, \tag{3}
+\end{equation}
+我们可以看到，每当我们有地面反作用力（$f^{net,ZMP}_{Wz} \neq 0$）时，就有整个解直线$\ ^Bp^{ZMP}_{Wx} = a\ ^Bp^{ZMP}_{Wz} + b$，包括一个将拦截地形的解。对于行走机器人，正是地面上的这个点，从该点可以用单个力向量（无力矩）描述外部力螺旋，这就是著名的"零力矩点"（ZMP）。
+
+我们可以用ZMP来重写运动方程。将运动方程代入方程(3)，用$f^{net,ZMP}$替换各个$f^{net,ZMP}$项，我们有
+\begin{equation}
+\ ^Bp^{ZMP}_{Wz} m\ddot{x} - \ ^Bp^{ZMP}_{Wx} (m\ddot{z} + mg) = I\ddot{\theta}.
+\end{equation}
+但这正是上面呈现的方程(1)。
+
+此外，由于
+\begin{equation}
+\sum_i [\ ^Bp^{Bi}_W \times f^{Bi}_W \ ]_y = \sum_i (\ ^Bp^{Bi}_{Wz} f^{Bi}_{Wx} - \ ^Bp^{Bi}_{Wx} f^{Bi}_{Wz}),
+\end{equation}
+且对于平坦地形我们有
+\begin{equation}
+\sum_i \ ^Bp^{Bi}_{Wz} f^{Bi}_{Wx} = \ ^Bp^{ZMP}_{Wz} \sum_i f^{Bi}_{Wx} = \ ^Bp^{ZMP}_{Wz} f^{net,ZMP}_{Wx},
+\end{equation}
+那么我们可以看到这个ZMP正是CoP：
+\begin{equation}
+\ ^Bp^{ZMP}_{Wx} = \frac{\sum_i \ ^Bp^{Bi}_{Wx} f^{Bi}_{Wz}}{\sum_i f^{Bi}_{Wz}}.
+\end{equation}
+
+在三维中，我们求解地面上$\tau^{net,ZMP}_{Wy} = \tau^{net,ZMP}_{Wx} = 0$的点，但允许$\tau^{net,ZMP}_{Wz} \neq 0$来提取$y$轴的类似方程：
+\begin{equation}
+\ ^Bp^{ZMP}_{Wz} m\ddot{y} - \ ^Bp^{ZMP}_{Wy} (m\ddot{z} + mg) = I\ddot{\theta}.
+\end{equation}
+
+\section{基于ZMP的规划}
+
+理解压力中心与质心运动之间的关系为我们规划复杂机器人的运动提供了许多重要工具。我将描述规划这些运动最常见的流程之一，它将问题分解为：
+\begin{enumerate}
+\item 规划落脚点（或更一般的接触）位置，然后
+\item 规划质心的运动，最后
+\item 计算各个关节运动以实现期望的质心和落脚点轨迹
+\end{enumerate}
+
+这个流程始于著名的ZMP行走器（如本田的ASIMO），专注于在平坦地形上行走，但许多概念自然推广到3D和更一般的机器人运动。
+
+这里最值得注意的是将复杂的规划问题分解为一系列更简单的规划问题的决策。当然，分解要付出一些代价——落脚点计划往往是保守和运动学的，因为它们不直接推理机器人的动力学。质心规划不能准确考虑关节级约束，如关节位置限制或力限制。但这些近似使得规划解决方案大大简化。
+
+\subsection{启发式落脚规划}
+
+即将推出。关于我们在Atlas上的方法描述，请参见\cite{deits2014,kuindersma2016}。
+
+\subsection{质心轨迹规划}
+
+即将推出。
+
+\subsubsection*{ZMP"稳定性"度量}
+
+即将推出。
+
+\subsection{从CoM计划到全身计划}
+
+即将推出。
+
+\section{全身控制}
+
+即将推出。例如参见\cite{kuindersma2014,kuindersma2016}。
+
+\section{落脚规划与抗推力恢复}
+
+即将推出。例如参见\cite{deits2014,kuindersma2016}。关于抗推力恢复的几何见解，请参见\cite{koolen2012}。
+
+\section{超越ZMP规划}
+
+即将推出。例如参见\cite{dai2014,kuindersma2016}。
+
+\begin{example}[LittleDog步态优化]
+
+\end{example}
+
+\section{练习}
+
+\begin{exercise}[通过混合整数优化的落脚规划]
+在这个练习中，我们实现了\cite{deits2014}中提出的落脚规划方法的简化版本。你会在那里找到所有细节。你的目标是对落脚规划器核心的混合整数程序的大多数组件进行编码：
+\begin{enumerate}
+\item[(a)] 限制最大步长的约束。
+\item[(b)] 一个脚不能同时在两个踏脚石上的约束。
+\item[(c)] 为机器人的每一步将每个脚分配给一个踏脚石的约束。
+\item[(d)] 最小化步长平方和的目标函数。
+\end{enumerate}
+\end{exercise}
+
+\begin{exercise}[理解零力矩点]
+考虑一个抽象的腿式机器人。脚和腿被假设为无质量的。假设销关节$P$处没有执行器
+
+\begin{enumerate}
+\item[(a)] 系统在$\theta = \pi/2 + 10^{-3}$时稳定吗？
+\item[(b)] 计算地面上作为$\theta$和常数$m, h, g, l, L_1, L_2$（如果需要）函数的零力矩点。
+\item[(c)] \begin{enumerate}
+    \item[(i)] 对于$\theta$的什么值，ZMP到达脚趾$T$？
+    \item[(ii)] 机器人的脚跟$H$何时开始抬起？
+    \end{enumerate}
+\item[(d)] 现在假设脚踝处有一个执行器，有一个能够完美抵消重力在$P$周围产生的扭矩的控制器，使$\ddot{\theta} = 0$。你能达到什么$\theta$的值而不会摔倒？用常数$m, h, l, L_1, L_2$（如果需要）表达你的答案。
+\item[(e)] 假设你正在设计一个脚，使你能采取的姿势最大化。假设我们可以在脚踝处施加扭矩而没有扭矩限制。
+    \begin{enumerate}
+    \item[(i)] 你想要更高的还是更平的脚？
+    \item[(ii)] 你想要更长的还是更短的脚？
+    \item[(iii)] 你会把脚踝放在脚跟和脚趾的什么位置？
+    \end{enumerate}
+\item[(f)] 假设你正在设计一个仅向前行走的机器人。假设我们可以在脚踝处施加扭矩而没有扭矩限制。
+    \begin{enumerate}
+    \item[(i)] 解释脚高度的权衡。
+    \item[(ii)] 解释$L_1$设计的权衡。
+    \item[(iii)] 解释$L_2$设计的权衡。
+    \end{enumerate}
+\end{enumerate}
+\end{exercise}
+
+\begin{exercise}[通过凸集图（GCS）的落脚规划]
+在这个练习中，我们实现了落脚规划问题的简化版本，该问题被表述为GCS中的最短路径问题（SPP）（在\cite{marcucci2023}中提出）。与我们在本练习中看到的MIQP表述相比，使用GCS的凸松弛问题简化为线性规划（LP）——它在计算上更有效率，因此扩展性更好。你会在那里找到所有细节。你的目标是对落脚规划器核心的GCS最短路径问题的组件进行编码：
+\begin{enumerate}
+\item[(a)] 基于踏脚石构建GCS的顶点。
+\item[(b)] 在顶点之间构建GCS的有效边。
+\item[(c)] 添加反映机器人运动学约束的与每条边相关的约束。
+\item[(d)] 添加反映优化目标（最小化总步数）的边成本。
+\end{enumerate}
+\end{exercise}
+
+\begin{thebibliography}{99}
+\bibitem{orin2013} David E. Orin and Ambarish Goswami and Sung-Hee Lee, "Centroidal dynamics of a humanoid robot", Autonomous Robots, no. September 2012, pp. 1-16, jun, 2013.
+
+\bibitem{goswami1999} A. Goswami, "Postural stability of biped robots and the foot rotation indicator (FRI) point", International Journal of Robotics Research, vol. 18, no. 6, 1999.
+
+\bibitem{deits2014} Robin Deits and Russ Tedrake, "Footstep Planning on Uneven Terrain with Mixed-Integer Convex Optimization", Proceedings of the 2014 IEEE/RAS International Conference on Humanoid Robots (Humanoids 2014), 2014.
+
+\bibitem{kuindersma2016} Scott Kuindersma and Robin Deits and Maurice Fallon and Andr\'es Valenzuela and Hongkai Dai and Frank Permenter and Twan Koolen and Pat Marion and Russ Tedrake, "Optimization-based Locomotion Planning, Estimation, and Control Design for the Atlas Humanoid Robot", Autonomous Robots, vol. 40, no. 3, pp. 429-455, 2016.
+
+\bibitem{kuindersma2014} Scott Kuindersma and Frank Permenter and Russ Tedrake, "An Efficiently Solvable Quadratic Program for Stabilizing Dynamic Locomotion", Proceedings of the International Conference on Robotics and Automation, May, 2014.
+
+\bibitem{koolen2012} Twan Koolen and Tomas de Boer and John Rebula and Ambarish Goswami and Jerry Pratt, "Capturability-based analysis and control of legged locomotion, Part 1: Theory and application to three simple gait models", The International Journal of Robotics Research, vol. 31, no. 9, pp. 1094-1113, 2012.
+
+\bibitem{dai2014} Hongkai Dai and Andr\'es Valenzuela and Russ Tedrake, "Whole-body Motion Planning with Centroidal Dynamics and Full Kinematics", IEEE-RAS International Conference on Humanoid Robots, 2014.
+
+\bibitem{marcucci2023} Tobia Marcucci and Jack Umenberger and Pablo A. Parrilo and Russ Tedrake, "Shortest Paths in Graphs of Convex Sets", arXiv preprint, 2023.
+\end{thebibliography}
+

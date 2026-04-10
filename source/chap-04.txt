@@ -1,0 +1,991 @@
+CHAPTER 4
+Simple Models of Walking
+and Running
+Practical legged locomotion is one of the fundamental problems in robotics; we've
+seen amazing progress over the last few years, but there are still some major
+unsolved problems. Much of the recent progress is due to improvements in hardware
+-- a legged robot must carry all of its sensors, actuators and power and traditionally
+this meant underpowered motors that act as far-from-ideal force/torque sources --
+Boston Dynamics and other companies have made incredible progress here. The
+control systems implemented on these systems, though, are still more heuristic
+than you might think. They also require dramatically higher bandwidth and lower
+latency than the human motor control system and still perform worse in challenging
+environments.
+
+The control of walking robots is definitely underactuated: assuming we cannot pull
+on the ground (and barring any aerodynamic effects!), then no matter how powerful
+my actuators are, there is nothing that we can do to accelerate the center of mass of
+the robot towards the ground faster than gravity. But beyond the underactuated
+systems we have studied so far, the control of walking robots faces an additional
+complexity: controlling through contact. The fact that we can get non-zero
+contact forces if and only if two bodies are in contact introduces a fundamentally
+discrete/combinatorial element into the problem†.                                         †
+                                                                                           I've had some
+                                                                                          interesting arguments
+Contact is essential for many aspects of robotics (manipulation is my other favorite      with folks on this poin
+example); it's sad to see so many robots going through life avoiding contact at any       because it's possible t
+cost. Controlling contact means that your robot is capable of performing physical         write contact models
+work on the environment; isn't that the point of robotics, afterall?                      that smooth the
+                                                                                          discontinuity, and/or t
+I like to start our discussion of contact with walking robots for a few important         model systems that
+reasons. As you'll see in this chapter, there are a number of elegant "simple models"     have neglible collision
+of walking that capture much of the essence of the problem with minimal complexity.       events. But replacing
+But there is another, more subtle, reason: I want to continue to use the language         discontinuity in the
+of stability. At this point we've seen both finite-horizon and infinite-horizon problem   vector field with a stiff
+formulations -- when we can say something about the behavior of a system in the           but smooth transition
+limit as time goes to infinity, it's almost always cleaner than a finite-time analysis    does not remove the
+(because time drops away). Walking provides a very clean way to use the language          need to decide whethe
+of stability in studying behavior of systems that are sometimes in contact but            or not your robot shou
+sometimes out of contact in the limiting case; we just need to extend our notions
+from stability of a fixed point to the stability of a (periodic) cycle.
+
+
+4.1 LIMIT CYCLES
+A limit cycle is an periodic orbit that is a limit set of the dynamical system; they
+can be stable (the limit set of neighboring trajectories as time goes to infinity) or
+unstable (the limit set of neighboring trajectories as time goes to negative infinity).
+One of the simplest models of limit cycle behavior is the Van der Pol oscillator. Let's
+examine that first...
+
+
+ Example 4.1 (Van der Pol Oscillator)
+ The Van der Pol oscillator is described by a second-order differential equation in
+ one variable:
+
+                                 q̈ + μ(q 2 − 1)q̇ + q = 0,      μ>0
+
+ One can think of this system as almost a simple spring-mass-damper system,
+ except that it has nonlinear damping. In particular, the velocity term dissipates
+ energy when |q| > 1, and adds energy when |q| < 1. Therefore, it is not terribly
+ surprising to see that the system settles into a stable oscillation from almost any
+ initial conditions (the exception is the state q = 0, q̇ = 0). This can be seen nicely in
+ the phase portrait below.
+
+
+
+
+   Figure 4.1 - System trajectories of the Van der Pol oscillator with μ = .2. (Left)
+                        phase portrait. (Right) time domain.
+
+ However, if we examine system trajectories in the time domain (see the right panel
+ of the figure above), then we can see that our traditional notion for stability of a
+ trajectory, lim t→∞ |x(t) − x ∗ (t)| = 0, is not satisfied here for any x ∗ (t). Although the
+ phase portrait clearly reveals that all trajectories converge to the same orbit, the
+ time domain plot reveals that these trajectories do not necessarily synchronize in
+ time.
+
+
+This example shows that stability of a trajectory (in time) is not the definition we
+want. Instead we will define the stability of an orbit, x ∗ (t), using
+
+                                       min ||x(t) − x ∗ (τ)||.
+                                         τ
+
+Here the quantity of interest is the distance between our trajectory and the closest
+point on the orbit. Depending on exactly how this distance evolves with time,
+we can define orbital stability: for every small ϵ > 0, we can find a δ > 0 such
+that min τ ||x(t 0 ) − x ∗ (τ)|| < δ implies ∀t, min τ ||x(t) − x ∗ (τ)|| < ϵ). The definitions for
+asymptotic orbital stability, exponential orbital stability, finite-time orbital stability
+follow naturally, as does the definition of an unstable orbit. In the case of limit cycles,
+this x ∗ (t) is a periodic solution with x ∗ (t + t period ) = x ∗ (t).
+
+As we begin to extend our notions of stability, allow me to make a few quick
+connections to the discussion of stability in the chapter on Lyapunov analysis. It's
+interesting to know that if we can find an invariant set in state space which does
+not contain any fixed points, then this set must contain a closed orbit (this is the
+Poincaré-Bendixson Theorem) [1]. It's also interesting to note that gradient potential
+fields (and Lyapunov functions with V˙ (x) ≺ 0) cannot have a closed orbit [1], and
+consequently we will also have to slightly modify the Lyapunov analysis we have
+introduced so far to handle limit cycles. We'll discuss this in some details in an
+upcoming chapter.
+
+
+4.1.1 Poincaré Maps
+
+The first tool one should know for analyzing the stability of a limit cycle, and one that
+will serve us quite well for the examples in this chapter, is the method of Poincaré.
+Let's consider a dynamical system, ẋ = f (x), with x ∈ R n . Define an n − 1 dimensional
+surface of section, S . We will also require that S is transverse to the flow (i.e., all
+trajectories starting on S flow through S , not parallel to it). The Poincaré map (or
+return map) is a mapping from S to itself:
+
+                                   x p [n + 1] = P(x p [n]),
+
+where x p [n] is the state of the system at the nth crossing of the surface of section.
+Note that we will use the notation x p to distinguish the state of the discrete-time
+system from the continuous-time system; they are related by x p [n] = x(t c [n]), where
+t c [n] is the time of the nth crossing of S .
+
+For our purposes in this chapter, it will be useful for us to allow the Poincaré maps
+to also include fixed points of the original continuous-time system, and to define the
+return time to be zero. These points do not satisfy the transversality condition, and
+require some care numerically, but they do not compromise our analysis.
+
+
+ Example 4.2 (Return map for the Van der Pol Oscillator)
+ Since the state space of this system is two-dimensional, a return map for the
+ system must have dimension one. For instance, we can take S to be the line
+ segment where q = 0, q̇ ≥ 0. It is easy to see that all trajectories that start on S are
+ transverse to it.
+
+ One dimensional maps, like one dimensional flows, are amenable to graphical
+ analysis.
+  Figure 4.2 - (Left) Phase plot with the surface of section, S , drawn with a black
+ dashed line. (Right) The resulting Poincaré first-return map (blue), and the line of
+                                   slope one (red).
+
+If we can demonstrate that P(x p ) exists for all x p ∈ S , (all trajectories that leave S
+ eventually return to S ), then something remarkable happens: we can reduce the
+stability analysis for a limit cycle in the original coordinates into the stability analysis
+of a fixed point on the discrete map. If x ∗p is a stable (or unstable) fixed point of the
+map P, then there exists a unique periodic orbit x ∗ (t) which passes through x ∗p that is
+a (stable, or unstable) limit cycle. If we are able to upper-bound the time it takes for
+trajectories leaving S to return, then it is also possible to infer asympotitic orbital or
+even exponential orbital stability.
+
+In practice it is often difficult or impossible to find P analytically, but it can be
+sampled quite reasonably numerically. Once a fixed point of P is obtained (by finding
+a solution to x ∗p = P(x ∗p )), we can infer local limit cycle stability with an eigenvalue
+analysis. If this eigen-analysis is performed in the original coordinates (as opposed
+to the n − 1 dimensional coordinates of S ), then there will always be a at least one
+zero eigenvalue - corresponding to perturbations along the limit cycle which do not
+change the state of first return. The limit cycle is considered locally exponentially
+stable if all remaining eigenvalues, λ i , have magnitude less than one, |λ i | < 1.
+
+It is sometimes possible to infer more global stability properties of the return map by
+examining P. We will study computational methods in the later chapter. [2] describes
+some less computational stability properties known for unimodal maps which are
+useful for the simple systems we study in this chapter.
+
+A particularly graphical method for understanding the dynamics of a one-
+dimensional iterated map is the "staircase method": Sketch the Poincaré map -- a
+plot of x p [n] vs x p [n + 1] -- and also the line of slope one. In order to "iterate" the map,
+take an initial condition on the plot as a point (x p [k], x p [k]), and move vertically on the
+plot to the point (x p [k], x p [k + 1] = f(x p [k])). Now move horizontally to the next point
+(x p [k + 1], x p [k + 1]) and repeat.
+  Figure 4.3 - The "staircase" on the return map of the Van der Pol Oscillator with
+       μ = 0.2, starting from two initial conditions (q̇ p [0] = .5 and q̇ p [0] = 3.5).
+
+We can quickly recognize the fixed points as the points where the return map crosses
+this line. We can infer local exponential stability if the absolute value of the slope of
+return map at the fixed point is less than one (|λ| < 1). The figure above illustrates
+the stability of the Van der Pol limit cycle; it also illustrates the (one-sided) instability
+of the fixed point at the origin. Understanding the regions of attraction of fixed
+points on an iterated map (or any discrete-time system) graphically requires a little
+more care, though, than the continuous-time flows we examined before. The discrete
+maps can jump a finite distance on each step, and will in fact oscillate back and forth
+from either side of the fixed point when λ < 0.
+
+
+4.2 SIMPLE MODELS OF WALKING
+Much of the fundamental work in the dynamics of legged robots was done originally
+in the context of studying passive-dynamic walkers (often just "passive walker").
+We've already seen my favorite example of a passive walker, in the first chapter, but
+here it is again:
+   Figure 4.4 - A 3D passive dynamic walker by Steve Collins and Andy Ruina[3].
+
+This amazing robot has no motors and no controllers... it walks down a tiny ramp and
+is powered entirely by gravity. We can build up our understanding of this robot in a
+series of steps. As we will see, what is remarkable is that even though the system is
+passive, the periodic gait you see in the video is actually a stable limit cycle!
+
+Well before the first passive walkers, one of the earliest models of walking was
+proposed by McMahon[4], who argued that humans use a mostly ballistic (passive)
+gait. He observed that muscle activity (recorded via EMG) in the "stance leg" is
+relatively high, but muscle activity in the "swing leg" is very low, except for at
+the very beginning and end of swing. He proposed a "ballistic walker" model -- a
+three-link pendulum in the sagittal plane, with one link from the ankle to the hip
+representing a straight "stance leg", the second link from the hip back down to the
+"swing leg" knee, and the final link from the knee down to the swing foot -- and
+argued that this model could largely reproduce the kinematics of gait. This model
+of "walking by vaulting" is considered overly simplistic today, as we now understand
+much better the role of compliance in the stance leg during walking. His model was
+also restricted to the continuous portion of gait, not the actual dynamics of taking a
+step. But it was the start. Nearly a decade later, McGeer[5] followed up with a series
+of similarly inspired walking machines, which he coined "passive-dynamic walkers".
+
+
+4.2.1 The Rimless Wheel
+
+
+
+
+  Figure 4.5 - The rimless wheel. The orientation of the stance leg, θ, is measured
+clockwise from the vertical axis (the camera is looking in the positive y direction in
+                                vehicle coordinates).
+
+Perhaps the simplest possible model of a legged robot, introduced as the conceptual
+framework for passive-dynamic walking by McGeer[5], is the rimless wheel. This
+system has rigid legs and only a point mass at the hip as illustrated in the figure
+above. To further simplify the analysis, we make the following modeling
+assumptions:
+
+     • Collisions with ground are inelastic and impulsive (only angular momentum
+       is conserved around the point of collision).
+     • The stance foot acts as a pin joint and does not slip.
+     • The transfer of support at the time of contact is instantaneous (no double
+       support phase).
+     • 0 ≤ γ < π2 , 0 < α < π2 , l > 0.
+
+Note that the coordinate system used here is slightly different than for the simple
+pendulum (θ = 0 is at the top, and the sign of θ has changed).
+
+The most comprehensive analysis of the rimless wheel was done by [6].
+
+Stance Dynamics
+The dynamics of the system when one leg is on the ground are given by
+                                           g
+                                       θ¨ = sin(θ).
+                                           l
+If we assume that the system is started in a configuration directly after a transfer of
+support (θ(0 + ) = γ − α), then forward walking occurs when the system has an initial
+velocity, θ(0
+          ˙ + ) > ω 1 , where
+
+                                       g
+                               ω 1 = √2 [1 − cos (γ − α)].
+                                       l
+
+ω 1 is the threshold at which the system has enough kinetic energy to vault the mass
+over the stance leg and take a step. This threshold is zero for γ = α and does not exist
+for γ > α (because when γ > α the mass is always ahead of the stance foot, and the
+standing fixed point disappears). The next foot touches down when θ(t) = γ + α, at
+which point the conversion of potential energy into kinetic energy yields the velocity
+
+                            ˙ − ) = √θ˙2 (0 + ) + 4 g sin α sin γ.
+                            θ(t
+                                                    l
+
+t − denotes the time immediately before the collision.
+
+Foot Collision
+
+
+
+
+      Figure 4.6 - Angular momentum is conserved around the point of impact
+
+The angular momentum around the point of collision at time t just before the next
+foot collides with the ground is
+
+                               L(t − ) = −ml 2 θ(t
+                                               ˙ − ) cos(2α).
+
+The angular momentum at the same point immediately after the collision is
+
+                                   L(t + ) = −ml 2 θ(t
+                                                   ˙ + ).
+
+Assuming angular momentum is conserved, this collision causes an instantaneous
+loss of velocity:
+
+                                  ˙ + ) = θ(t
+                                  θ(t     ˙ − ) cos(2α).
+
+Forward simulation
+Given the stance dynamics, the collision detection logic (θ = γ ± α), and the collision
+update, we can numerically simulate this simple model. Doing so reveals something
+remarkable... the wheel starts rolling, but then one of two things happens: it either
+runs out of energy and stands still, or it quickly falls into a stable periodic solution.
+Convergence to this stable periodic solution appears to happen from a huge range
+of initial conditions. Try it yourself.
+
+
+ Example 4.3 (Numerical simulation of the rimless
+ wheel)
+ I've setup the notebook to make it easy for you to try a handful of interesting initial
+ conditions. And even made an interactive widget for you to watch the simulation
+ phase portrait as you change those initial conditions. Give it a try!
+
+ The rimless wheel model actually uses a number of the more nuanced features
+ of DRAKE in order to simulate the hybrid system accurately (as do many of the
+ examples in this chapter). It actually registers the collision events of the system --
+ the simulator uses zero-crossing detection to ensure that the time/state of collision
+ is obtained accurately, and then applies the reset map.
+
+
+
+
+    Figure 4.7 - Phase portrait of the rimless wheel (m = 1, l = 1, g = 9.8, α = π/8,
+                                       γ = 0.08).
+
+ One of the fantastic things about the rimless wheel is that the dynamics are
+ exactly the undamped simple pendulum that we've thought so much about. So you
+ will recognize the phase portraits of the system -- they are centered around the
+ unstable fixed point of the simple pendulum.
+
+
+Poincaré Map
+We can now derive the angular velocity at the beginning of each stance phase as a
+function of the angular velocity of the previous stance phase. First, we will handle
+the case where γ ≤ α and θ˙+  n > ω 1 . The "step-to-step return map", factoring losses
+from a single collision, the resulting map is:
+
+                                               +     g
+                           θ˙+            √ ˙ 2
+                             n+1 = cos(2α) (θ n ) + 4 sin α sin γ.
+                                                     l
+
+where the θ˙+ indicates the velocity just after the energy loss at impact has occurred.
+
+Using the same analysis for the remaining cases, we can complete the return map.
+The threshold for taking a step in the opposite direction is
+
+                                            g
+                                   ω 2 = −√2 [1 − cos(α + γ)].
+                                            l
+
+For ω 2 < θ˙+
+            n < ω 1 , we have
+
+                                       θ˙+      ˙+
+                                         n+1 = −θ n cos(2α).
+
+
+Finally, for θ˙+
+               n < ω 2 , we have
+                                                      g
+                          θ˙+              √ ˙+ 2
+                            n+1 = − cos(2α) (θ n ) − 4 sin α sin γ.
+                                                      l
+
+Altogether, we have (for γ ≤ α)
+
+                        ⎧                    g
+                         cos(2α)√(θ˙+   2
+                                     n ) + 4 l sin α sin γ,       ω 1 < θ˙+
+                                                                          n
+                θ˙+
+                  n+1 = ⎨−θ˙+ cos(2α),                            ω2 < θ+ < ω1 .
+                                                                         ˙
+                            n                                             n
+                        ⎩                       g
+                         − cos(2α)√(θ˙+    2
+                                        n ) − 4 l sin α sin γ,    θ˙+
+                                                                    n < w2
+
+
+Notice that the return map is undefined for θ˙n = {ω 1 , ω 2 }, because from these
+configurations, the wheel will end up in the (unstable) equilibrium point where θ = 0
+and θ˙ = 0, and will therefore never return to the map.
+
+This return map blends smoothly into the case where γ > α. In this regime,
+
+                         ⎧                    g
+                           cos(2α)√(θ˙+  2
+                                      n ) + 4 l sin α sin γ,       0 ≤ θ˙+
+                                                                         n
+                   +
+                 θ˙n+1 = ⎨−θ˙+ cos(2α),                            ω 2 < θ˙+ < 0.
+                              n                                           n
+                        ⎩                         g
+                            − cos(2α)√(θ˙+  2
+                                         n ) − 4 l sin α sin γ,   θ˙+
+                                                                    n ≤ w2
+
+
+Notice that the formerly undefined points at {ω 1 , ω 2 } are now well-defined transitions
+with ω 1 = 0, because it is kinematically impossible to have the wheel statically
+balancing on a single leg.
+
+
+
+
+                        ⎪
+Fixed Points and Stability
+For a fixed point, we require that θ˙+
+points, depending on the parameters:
+                                     n+1 = θ n = ω . Our system has two possible fixed
+                                           ˙+     ∗
+
+
+
+
+                                                          g
+                         ω ∗stand = 0, ω ∗roll = cot(2α)√4 sin α sin γ.
+                                                          l
+
+The limit cycle plotted above illustrates a state-space trajectory in the vicinity of
+the rolling fixed point. ω ∗stand is a fixed point whenever γ < α. ω ∗roll is a fixed point
+whenever ω ∗roll > ω 1 . It is interesting to view these bifurcations in terms of γ. For
+small γ, ω stand is the only fixed point, because energy lost from collisions with the
+ground is not compensated for by gravity. As we increase γ, we obtain a stable
+rolling solution, where the collisions with the ground exactly balance the conversion
+of gravitational potential to kinetic energy. As we increase γ further to γ > α, it
+becomes impossible for the center of mass of the wheel to be inside the support
+polygon, making standing an unstable configuration.
+                Figure 4.8 - Limit cycle trajectory of the rimless wheel (
+  m = 1, l = 1, g = 9.8, α = π/8, γ = 0.15). All hatched regions converge to the rolling
+       fixed point, ω ∗roll ; the white regions converge to zero velocity (ω ∗stand ).
+Stability of standing still
+I opened this chapter with the idea that the natural notion of stability for a walking
+system is periodic stability, and I'll stand by it. But we can also examine the stability
+of a fixed-point (of the original coordinates; no Poincaré this time) for a system that
+has contact mechanics. For a legged robot, a fixed point means standing still. This
+can actually be a little subtle in our hybrid models: in the rimless wheel, standing
+still is the limiting case where we have infinitely frequent collisions. [Details coming
+soon.]
+
+
+4.2.2 The Compass Gait
+
+The rimless wheel models only the dynamics of the stance leg, and simply assumes
+that there will always be a swing leg in position at the time of collision. To remove
+this assumption, we take away all but two of the spokes, and place a pin joint at
+the hip. To model the dynamics of swing, we add point masses to each of the legs.
+I've derived the equations of motion for the system assuming that we have a torque
+actuator at the hip - resulting in swing dynamics equivalent to an Acrobot (although
+in a different coordinate frame) - but let's examine the passive dynamics of the
+system first (u = 0).
+
+
+
+
+                            Figure 4.9 - The compass gait
+In addition to the modeling assumptions used for the rimless wheel, we also assume
+that the swing leg retracts in order to clear the ground without disturbing the
+position of the mass of that leg. This model, known as the compass gait, is well
+studied in the literature using numerical methods [7, 8, 9], but relatively little is
+known about it analytically.
+
+The state of this robot can be described by 4 variables: θ st , θ sw , θ˙st , and θ˙sw . The
+abbreviation st is shorthand for the stance leg and sw for the swing leg. Using
+q = [θ st , θ sw ] T and u = τ , we can write the dynamics as
+
+                              M(q)q̈ + C(q, q̇)q̇ = τ g (q) + Bu,
+
+with
+                                           2           2
+                      M = [ (m h + m)l + ma                     −mlb cos(θ st − θ sw )]
+                           −mlb cos(θ st − θ sw )                      mb 2
+
+                     C=[              0                     −mlb sin(θ st − θ sw )θ˙sw ]
+                           mlb sin(θ st − θ sw )θ˙st                      0
+
+                            τ g (q) = [(m h l + ma + ml)g sin(θ st )],
+                                              −mbg sin(θ sw )
+                                               B = [−1]
+                                                    1
+
+and l = a + b.
+
+The foot collision is an instantaneous change of velocity caused by a impulsive force
+at the foot that brings the foot to rest. The update to the velocities can be calculated
+using the derivation for impulsive collisions derived in the appendix. To use it, we
+proceed with the following steps:
+
+       • Add a "floating base" to the system by adding a free (x,y) joint at the pre-
+         impact stance toe, q fb = [x, y, θ st , θ sw ] T .
+       • Calculate the mass matrix for this new system, call it M fb .
+       • Write the position of the (pre-impact) swing toe as a function ϕ(q fb ). Define
+          the Jacobian of this function: J = ∂qfb .
+                                                           ∂ϕ
+
+
+       • The post-impact velocity that ensures that ϕ˙ = 0 after the collision is given
+         by
+
+                                   q̇ + = [I − M −1  T    −1 T −1    −
+                                                 fb J [JM fb J ] J]q̇ ,
+
+
+         noting that ẋ − = ẏ − = 0, and that you need only read out the last two
+         elements of q̇ + . The velocity of the post-impact stance foot will be zero
+         by definition, and the new velocity of the pre-impact stance foot can be
+         completely determined from the minimal coordinates.
+       • Switch the stance and swing leg positions and velocities.
+
+
+ Example 4.4 (Numerical simulation of the compass
+ gait)
+ You can simulate the passive compass gait using:
+
+ Try playing with the initial conditions. You'll find this system is much more
+ sensitive to initial conditions than the rimless wheel. It actually took some work to
+ find the initial conditions that make it walk stably.
+
+
+Numerical integration of these equations reveals a stable limit cycle, plotted below.
+Notice that when the left leg is in stance (top part of the plot), the trajectory quite
+resembles the familiar pendulum dynamics of the rimless wheel. But this time, when
+the leg impacts, it takes a long arc around as the swing leg before returning to
+stance. The impacts are also clearly visible as discontinuous changes (decreases)
+in velocity. The dependence of this limit cycle on the system parameters has been
+studied extensively in [7].
+
+
+
+
+ Figure 4.10 - Passive limit cycle trajectory of the compass gait. (m = 5kg, m h = 10
+kg, a = b = 0.5m, ϕ = 0.0525rad. x(0) = [0, 0, 0.4, −2.0] T ). Drawn is the phase portait of
+ the left leg angle, which is recovered from θ st and θ sw in the simulation with some
+                                 simple book-keeping.
+
+The basin of attraction of the stable limit cycle is a narrow band of states
+surrounding the steady state trajectory. Although the simplicity of this model makes
+it attractive for conceptual explorations, this lack of stability makes it difficult to
+implement on a physical device.
+
+
+4.2.3 The Kneed Walker
+
+To achieve a more anthropomorphic gait, as well as to acquire better foot clearance
+and ability to walk on rough terrain, we want to model a walker that includes a
+knee[10]. The mathematical modeling would be simpler if we used a single link for
+the stance leg, but we'll go ahead and use two links for each leg (and each with a
+point mass) because this robot can actually be built!
+                            Figure 4.11 - The Kneed Walker
+
+At the beginning of each step, the system is modeled as a three-link pendulum, like
+the ballistic walker[4, 11, 9]. The stance leg is the one in front, and it is the first link
+of a pendulum, with two point masses. The swing leg has two links, with the joint
+between them unconstrained until knee-strike. Given appropriate mass distributions
+and initial conditions, the swing leg bends the knee and swings forward. When
+the swing leg straightens out (the lower and upper length are aligned), knee-
+strike occurs. The knee-strike is modeled as a discrete inelastic collision, conserving
+angular momentum and changing velocities instantaneously.
+
+After this collision, the knee is locked and we switch to the compass gait model
+with a different mass distribution. In other words, the system becomes a two-
+link pendulum. Again, the heel-strike is modeled as an inelastic collision. After the
+collision, the legs switch instantaneously. After heel-strike then, we switch back to
+the ballistic walker's three-link pendulum dynamics. This describes a full step cycle
+of the kneed walker, which is shown above.
+
+
+
+
+                 Figure 4.12 - Limit cycle trajectory for kneed walker
+
+By switching between the dynamics of the continuous three-link and two-link
+pendulums with the two discrete collision events, we characterize a full point-feed
+kneed walker walking cycle. After finding appropriate parameters for masses and
+link lengths, a stable gait is found. As with the compass gait's limit cycle, there is a
+swing phase (top) and a stance phase (bottom). In addition to the two heel-strikes,
+there are two more instantaneous velocity changes from the knee-strikes as marked
+in the figure. This limit cycle is traversed clockwise.
+           Figure 4.13 - Limit cycle (phase portrait) of the kneed walker
+
+
+4.2.4 Curved feet
+
+The region of attraction of the kneed-walking limit cycle can be improved
+considerably by the addition of curved feet...
+
+
+
+
+   Figure 4.14 - Tad McGeer's kneed walker. Here is Matt Haberland's guide to
+                     launching it successfully. It's nontrivial!
+
+In [12], we studied the benefits of adding a small amount of energy to these passive
+dynamic walkers in order to allow them to walk on flat terrain -- sometimes very
+efficiently! You can find the videos of the Cornell biped here, the TU Delft biped
+here, and the MIT learning biped (aka "Toddler") here. Toddler can sometimes still
+be found in the MIT Museum.
+4.2.5 And beyond...
+
+The world has seen all sorts of great variations on the passive-dynamic walker
+theme. Almost certainly the most impressive are the creations of Dutch artist Theo
+Jansen -- he likes to say that he is creating "new forms of life" which he calls the
+Strandbeest. There are many variations of these amazing machines -- including his
+beach walkers which are powered only by the wind (I've actually been able to visit
+Theo's workshop once; it is very windy there).
+
+These results are very real. Robin Deits (an exceptionally talented student who felt
+particularly inspired once on a long weekend) once reproduced one of Theo's earliest
+creations in DRAKE.
+
+
+
+
+                  Figure 4.15 - Drake simulation of the Strandbeest.
+
+
+4.3 SIMPLE MODELS OF RUNNING
+Just like walking, our understanding of the dynamics and control of running has
+evolved by a nice interplay between the field of biomechanics and the field of
+robotics. But in running, I think it's fair to say that the roboticists got off the starting
+blocks first. And I think it's fair to say that it started with a series of hopping
+machines built by Marc Raibert and the Leg Laboratory (which was first at CMU, but
+moved to MIT) in the early 1980's. At a time where many roboticsts were building
+relatively clumsy walking robots that moved very slowly (when they managed to
+stay up!), the Leg Laboratory produced a series of hopping machines that threw
+themselves through the air with considerable kinetic energy and considerable flair.
+
+To this day, I'm still a bit surprised that impressive running robots (assuming you
+accept hopping as the first form of running) appeared before the impressive walking
+robots. I would have thought that running would be a more difficult control and
+engineering task than walking. But these hopping machines turned out to be an
+incredibly clever way to build something simple and very dynamic.
+
+Shortly after Marc Raibert built his machines, Dan Koditschek and Martin Buehler
+started analyzing them with simpler models [2]. Years later, in collaboration with
+biologist Bob Full, they started to realize that the simple models used to describe
+the dynamics of Raibert's hoppers could also be used to describe experimental
+data obtained from running animals. In fact, they described an incredible range of
+experimental results, for animals ranging in size from a cockroach up to a horse[13]
+(I think the best overall summary of this line of work is [14]). The most successful of
+the simple models was the so-called "spring-loaded inverted pendulum" (or "SLIP",
+for short).
+
+
+4.3.1 The Spring-Loaded Inverted Pendulum (SLIP)
+
+The model is a point mass, m, on top of a massless, springy leg with rest length
+of l 0 , and spring constant k. The configuration of the system is given by the x, z
+position of the center of mass, and the length, l, and angle θ of the leg. The dynamics
+are modeled piecewise - with one dynamics governing the flight phase, and another
+governing the stance phase.
+
+
+
+
+         Figure 4.16 - The Spring-Loaded Inverted Pendulum (SLIP) model
+
+In SLIP, we actually use different state variables for each phase of the dynamics.
+During the flight phase, we use the state variables: x = [x, z, ẋ, ż] T . The flight
+dynamics are simply
+
+                                                   ⎡ ẋ ⎤
+                                               ẋ = ż .
+                                                     0
+                                                   ⎣ ⎦
+                                                    −g
+
+Since the leg is massless, we assume that the leg can be controlled to any position
+instantaneously, so it's reasonable to take the leg angle as the control input θ = u.
+
+During the "stance phase", we write the dynamics in polar coordinates, with the foot
+anchored at the origin. Using the state variables: x = [r, θ, ṙ, θ]
+                                                                  ˙ T , the location of the
+mass is given by
+
+                                        x m = [−r sin θ].
+                                               r cos θ
+
+The total energy is given by the kinetic energy (of the mass) and the potential energy
+from gravity and from the leg spring:
+                          m 2                                      k
+                     T=     (ṙ + r 2 θ˙2 ),     U = mgr cos θ +     (l 0 − r) 2 .
+                          2                                        2
+
+
+
+
+                                                   ⎢⎥
+Plugging these into Lagrange yields the stance dynamics:
+
+                           mr̈ − mrθ˙2 + mg cos θ − k(l 0 − r) = 0,
+                               mr 2 θ¨ + 2mrṙθ˙ − mgr sin θ = 0.
+
+We assume that the stance phase is entirely ballistic; there are no control inputs
+during this phase.
+
+Unlike the rimless wheel model, the idealization of a spring leg with a massless toe
+means that no energy is lost during the collision with the ground. The collision event
+causes a transition to a different state space, and to a different dynamics model,
+but no instantaneous change in velocity. The transition from flight to stance happens
+when z − l 0 cos θ ≤ 0. The transition from stance to flight happens when the stance leg
+reaches its rest length: r ≥ l 0 .
+
+
+ Example 4.5 (Simulation of the SLIP model)
+ You can simulate the spring-loaded inverted pendulum using:
+
+ Take a moment to read the code that defines the SpringLoadedInvertedPendulum
+ system. You can see that we carefully register the hybrid guards (witness
+ functions) and reset maps, which tells the numerical integrator to use zero-
+ crossing event detection to isolate precisely the time of the event and to apply the
+ reset update at this event. It is quite elegant, and we've gone to some length to
+ make sure that the numerical integration routines in DRAKE can support it.
+
+ We used the same witness functions and resets to simulate the walking models, but
+ those were implemented in C++. This is a purely Python implementation, making
+ it a bit easier to see those details.
+
+
+Analysis on the apex-to-apex map
+The rimless wheel had only two state variables (θ, and θ˙), and since the surface of
+section drops one variable, we ended up with a one-dimensional Poincaré map. We
+have a lot more state variables here. Is there any hope for graphical analysis?
+
+For this system, one can still make progress if we define the Poincaré section to be
+at the apex of the hop (when ż = 0), and analyze the dynamics from apex to apex.
+We will ignore the absolute horizontal position, x, and the leg angle, θ, as they are
+irrelevant to the flight dynamics. This still leaves us with two state variables at the
+apex: the horizontal velocity, ẋ, and the hopping height, z.
+
+Importantly, at the apex, these two variables are linked -- when you know one, you
+know the other. This is because no energy is ever added or removed from the system.
+If you know the (constant) total energy in the system, and you know the height at
+the apex, then you know the horizontal velocity (up to a sign):
+                                               1
+                            E apex (z, ẋ) =     mẋ 2 + mgz = E 0 .
+                                               2
+To make our analysis less dependent on our specific choice of parameters, we
+typically report any analysis using a dimensionless total energy, E = mgl   , and a
+                                                                  ~    E
+                                                                          0
+
+dimensionless spring constant, k = mg [15].
+                               ~   kl 0
+
+
+
+Putting all of these together, we can numerically evaluate the apex-to-apex return
+map given a known total energy of the system as a one-dimensional Poincaré map.
+
+
+ Example 4.6 (Numerical SLIP apex-to-apex map)
+ Numerically integrating the equations of motion from apex-to-apex, using zero-
+ crossing event detection, can give us the apex-to-apex map.
+ Figure 4.17 - Apex-to-apex return map of the SLIP model given k = 10.7, E = 1.61,
+                                                               ~         ~
+     and a fixed touchdown angle of θ = 30 deg (the parameters used in [15]).
+
+ Using our graphical staircase analysis (for discrete-time systems), we can see that
+ there are two fixed points of this map: one "stable" fixed point around 0.87 meters,
+ and one unstable fixed point around 0.92 meters.
+
+ As always, you should run this code yourself to make sure you understand:
+
+ I'd also recommend running the simulation using initial conditions at various
+ points on this plot. You should ask: why does the plot cut off so abruptly just
+ below the stable fixed point? Well the apex-to-apex map becomes undefined if the
+ apex is smaller that l 0 cos θ (the height at touchdown). Furthemore, when z is too
+ large (relative to E), then the system will not have enough horizontal energy to
+                    ~
+ transition through the stance phase and continue forward motion: the center of
+ mass will compress the spring and then fall backwards in the direction from which
+ it came.
+
+
+The system's conservation of total energy is quite convenient for our return map
+analysis, but it should give you pause. The rimless wheel actually relied on the
+dissipation due to collisions with the ground to acquire its stability. Is there any
+chance for a system that is energy conserving to be stable? The apex-to-apex return
+maps visualized above reveal "stable" fixed-points, but you must understand that the
+projection from (z, ẋ) to just z is using the assumption that the energy is conserved.
+As a result, our analysis on the one-dimensional Poincaré map can only make a
+statement about partial stability (i.s.L., asymptotic, or exponential); our analysis
+does not say anything about stability against disturbances that change the total
+energy of the system.
+
+Despite this limitation, it is quite interesting that such a simple system converges
+to particular hopping heights from various initial conditions. The observation that
+these "piecewise-Hamiltonian" systems (Hamiltonian because they conserve total
+energy) can exhibit this partial stability generated quite a bit of interest from the
+theoretical physics community. You can sense that enthusiasm when reading [14].
+
+[15] also gives a more thorough analysis of this apex-to-apex map, including a closed-
+form approximation to the return map dynamics based on a linear (small angle)
+approximation of the stance dynamics.
+
+SLIP Control
+Our SLIP analysis was simplified considerably by the assumption that the leg is
+massless, and can be moved instantaneously during the flight phase into the desired
+touchdown position. This might sound to you like an offensive oversimplification,
+but in fact the strong trend in legged robots these days has been to build physical
+devices which make this sort of abstraction (approximately) valid. For quadrupeds
+especially, it's hard to fall over when you can move your foot instantaneously into the
+direction where your body is falling.
+Figure 4.18 - (Left) Spot-mini from Boston Dynamic, (right) Mini-Cheetah from MIT.
+These are two of my favorite representatives from a fleet of legged robots that have
+  extremely light legs (and approximately point feet), which simplifies control and
+                                 can improve stability.
+
+Assuming a massless leg also gives us a nice conceptual advantage -- it becomes
+natural to think about control design as making a control decision once per step.
+This fits nicely with our Poincaré analysis -- we can think of the apex-to-apex map of
+the SLIP model as being parameterized by the (scalar) control decision u[n] which
+sets the touchdown angle for the nth hop:
+
+                               x p [n + 1] = P (x p [n], u[n]).
+
+This system can be stabilized like any other discrete-time system. For example,
+it would be perfectly reasonable to linearize the apex-to-apex map around the
+hopping fixed point, and use the (discrete-time) linear quadratic regulator to design
+a controller.
+
+It turns out that for the SLIP model, there is a more interesting approach available.
+If we set the cost on control effort to zero (consistent with our massless leg
+assumption), then the optimal action to pick is the one that drives the system exactly
+to the desired fixed point in a single hop. This is the so-called deadbeat controller.
+Not all systems can be stabilized in this way, but [15] showed that the relationship
+between the touchdown angle and the hopping height in the apex-to-apex map was
+an invertible relationship (within the bounds from the total energy of the system):
+given a desired hopping height one can uniquely choose a touchdown angle that will
+achieve it at the next apex.
+Take a moment to reflect on this. In continuous time, if I were to remove the cost on
+control input, then the optimal actions would be unbounded, or bang-bang if there
+are input limits. But in discrete-time systems, this is not necessarily the case -- one
+can often achieve perfect convergence in a finite number of steps with bounded
+control input -- this corresponds to a finite-time convergence in continuous time. For
+this simple running model, what is particularly elegant is that this convergence can
+even be achieved in just one step.
+
+In fact, the story for deadbeat control of the SLIP model gets even better. [16]
+observed that the desired touchdown angle to achieve a deadbeat apex-to-apex max
+is a smooth function of the desired hopping height (or equivalently forward speed).
+Now imagine that we are trying to run/hop at a constant speed over rough terrain.
+For bonus points, let's do it blind -- with no sensing of the terrain height. It turns out
+that, given this smooth relationship between touchdown angle and running speed,
+one can sweep the leg through an open-loop leg angle trajectory (based only on the
+time since the apex), such that whenever the foot happens to collide with the ground,
+it will always be in exactly the deadbeat touchdown angle!
+
+One would not expect to use the terms "blind", "running", "rough-terrain", and
+"deadbeat control" all at once to describe a control strategy. But there you have it. A
+very nice result! The authors went on to study whether this observation could help
+to explain the known phenomenon in biomechanics of "ground-speed matching" -- a
+human/animals' tendency to actively swing the leg around to meet the ground at the
+moment of touchdown.
+
+SLIP extensions
+The original SLIP model, perhaps inspired by the hopping robots turned out to be
+quite effective in describing the vertical center of mass dynamics of a wide range of
+animals [14]. Remarkably, experiments showed that the dimensionless individual leg
+stiffness was very close to 10 for a huge range of animals, ranging from a 0.001 kg
+ cockroach to a 135 kg horse [17]. But the SLIP models, and modest extensions to
+them, have also been used to understand lateral stability in cockroaches, resulting
+in some of my favorite experimental videos of all time [18].
+
+
+4.3.2 Hopping robots from the MIT Leg Laboratory
+
+
+
+
+The Planar Monopod Hopper
+A three-part control strategy: decoupling the control of hopping height, body
+attitude, and forward velocity [19].
+
+Running on four legs as though they were one
+bipeds, quadrupeds, and backflips...[20]
+
+
+4.3.3 Towards human-like running
+
+4.4 A SIMPLE MODEL THAT CAN WALK AND RUN
+
+4.5 EXERCISES
+
+Exercise 4.1 (One-Dimensional Hopper)
+ In this exercise we implement a one-dimensional version of the controller
+ proposed in [21]. The goal is to control the vertical motion of a hopper by
+ generating a stable resonant oscillation that causes the system to hop off the
+ ground at a given height. We accomplish this via a careful energy analysis of
+ the hopping cycle: all the details are in . Besides understanding in detail the
+ dynamics of the hopping system, in the notebook, you are asked to write two
+ pieces of code:
+
+      a. A function that, given the state of the hopper, returns its total
+         mechanical energy.
+      b. The hopping controller class. This is a DRAKE VectorSystem that, at each
+         sampling time, reads the state of the hopper and returns the preload
+         of the hopper spring necessary for the system to hop at the desired
+         height. All the necessary information for the synthesis of this controller
+         are given in the notebook.
+
+
+
+
+REFERENCES
+     1. Steven H. Strogatz, "Nonlinear Dynamics and Chaos: With Applications to
+        Physics, Biology, Chemistry, and Engineering", Perseus Books , 1994.
+
+     2. Daniel E. Koditschek and Martin Buehler, "Analysis of a Simplified Hopping
+        Robot", International Journal of Robotics Research, vol. 10, no. 6, pp.
+        587-605, Dec, 1991.
+
+     3. Steven H. Collins and Martijn Wisse and Andy Ruina, "A Three-Dimensional
+        Passive-Dynamic Walking Robot with Two Legs and Knees", International
+        Journal of Robotics Research, vol. 20, no. 7, pp. 607-615, July, 2001.
+
+     4. Simon Mochon and Thomas A. McMahon, "Ballistic walking: An improved
+        model", Mathematical Biosciences, vol. 52, no. 3-4, pp. 241-260, December,
+        1980.
+
+     5. Tad McGeer, "Passive Dynamic Walking", International Journal of Robotics
+        Research, vol. 9, no. 2, pp. 62-82, April, 1990.
+
+     6. Michael J. Coleman, "A Stability Study of a Three-Dimensional Passive-
+        Dynamic Model of Human Gait", PhD thesis, Cornell University, 1998.
+
+     7. Ambarish Goswami and Benoit Thuilot and Bernard Espiau, "Compass-Like
+        Biped Robot Part {I} : Stability and Bifurcation of Passive Gaits", Tech.
+        Report, RR-2996, October, 1996.
+    8. A. Goswami, "Postural stability of biped robots and the foot rotation
+       indicator ({FRI}) point", International Journal of Robotics Research, vol. 18,
+       no. 6, 1999.
+
+    9. Mark W. Spong and Gagandeep Bhatia, "Further Results on Control of the
+       Compass Gait Biped", Proc. IEEE International Conference on Intelligent
+       Robots and Systems (IROS) , pp. 1933-1938, 2003.
+
+   10. Vanessa Hsu, "Passive dynamic walking with knees: A Point-foot model", ,
+       February, 2007. [ link ]
+
+   11. Simon Mochon and Thomas A. McMahon, "Ballistic Walking", Journal of
+       Biomechanics, vol. 13, pp. 49-57, 1980.
+
+   12. Steven H. Collins and Andy Ruina and Russ Tedrake and Martijn Wisse,
+       "Efficient bipedal robots based on passive-dynamic walkers", Science, vol.
+       307, pp. 1082-1085, February 18, 2005. [ link ]
+
+   13. R.J. Full and D.E. Koditschek, "Templates and anchors: neuromechanical
+       hypotheses of legged locomotion on land", Journal of Experimental Biology,
+       vol. 202, no. 23, pp. 3325-3332, 1999.
+
+   14. Philip Holmes and Robert J. Full and Dan Koditschek and John
+       Guckenheimer, "The Dynamics of Legged Locomotion: Models, Analyses,
+       and Challenges", Society for Industrial and Applied Mathematics (SIAM)
+       Review, vol. 48, no. 2, pp. 207--304, 2006.
+
+   15. Hartmut Geyer, "Simple models of legged locomotion based on compliant
+       limb behavior", PhD thesis, University of Jena, 2005.
+
+   16. Michael Ernst and Hartmut Geyer and Reinhard Blickhan, "Spring-legged
+       locomotion on uneven ground: a control approach to keep the running
+       speed constant", International Conference on Climbing and Walking Robots
+       , pp. 639--644, 2009.
+
+   17. Daniel E Koditschek and Robert J Full and Martin Buehler, "Mechanical
+       aspects of legged locomotion control", Arthropod structure \& development,
+       vol. 33, no. 3, pp. 251--272, 2004.
+
+   18. DL Jindrich and RJ Full, "Dynamic stabilization of rapid hexapedal
+       locomotion", J Exp Biol, vol. 205, no. Pt 18, pp. 2803-23, Sep, 2002.
+
+   19. Marc H. Raibert, "Legged Robots That Balance", The MIT Press , 1986.
+
+   20. Raibert and M. H. and Chepponis and M. and Brown and H. B., "Running
+       on four legs as though they were one", IEEE Journal of Robotics and
+       Automation, vol. 2, no. 2, pp. 70--82, 1986.
+
+   21. Marc H. Raibert, "Hopping in legged systems: Modeling and simulation for
+       the 2D one-legged case", IEEE Trans. Systems, Man, and Cybernetics, vol.
+       14, pp. 451-463, 1984.
+
+
+Previous Chapter                 Table of contents                    Next Chapter
+Accessibility                                                © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for        Walking,      Running,         Swimming,     Flying,    and
+Manipulation
+
+Russ Tedrake
+
+                                                   © Russ Tedrake, 2024
+                                                Last modified 2024-3-24.
+             How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                 Table of contents                   Next Chapter
+
+
+

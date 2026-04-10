@@ -1,0 +1,302 @@
+\documentclass[UTF8,a4paper]{ctexart}
+
+% 基础数学包
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsthm}
+
+% 图形和页面设置
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{hyperref}
+
+% 页面设置
+\geometry{margin=2.5cm}
+
+% 定理环境定义
+\newtheorem{theorem}{定理}[section]
+\newtheorem{definition}{定义}[section]
+\newtheorem{example}{示例}[section]
+\newtheorem{exercise}{练习}[section]
+
+% 常用命令简化
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\mat}[1]{\mathbf{#1}}
+\newcommand{\trans}{^T}
+\newcommand{\inv}{^{-1}}
+\newcommand{\norm}[1]{\|#1\|}
+\newcommand{\diff}[2]{\frac{\partial #1}{\partial #2}}
+\newcommand{\ddt}{\frac{d}{dt}}
+\newcommand{\x}{\vect{x}}
+\newcommand{\u}{\vect{u}}
+
+\title{第20章：无模型策略搜索}
+\author{Russ Tedrake 著 \quad 中文翻译}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{引言}
+
+强化学习（RL）是一系列算法的集合，用于解决我们通过文本关注的最优控制问题，但RL文献中真正的瑰宝是用于（几乎）黑盒优化随机最优控制问题的算法。算法仅对优化问题具有"黑盒"接口的想法意味着它可以通过试错获得（可能有噪声的）最优成本样本，但没有访问底层模型的权限，也没有直接访问完整梯度信息。
+
+这是一个难题！一般来说，我们不能期望RL算法像更结构化的优化那样快地优化，而且我们最多只能保证收敛到局部最优。但该框架极其通用，因此可以应用于我们迄今为止检查的任何其他算法都无法访问的问题。我最喜欢用于强化学习的例子是复杂流体动力学中的控制（例如[1]）。这些系统通常很难建模，或者模型是如此高维和复杂，以至于对控制设计来说是禁止的。在这些问题上，通过物理实验中的试错进行优化可能实际上更快。
+
+在本章中，我们将研究一种特定的强化学习风格，它试图通过显式参数化一族策略（例如通过参数向量$\alpha$）来找到好的控制器，然后直接搜索优化长期成本的参数。对于具有我们最喜欢的累加形式目标的随机最优控制问题，这可能看起来像这样：
+\begin{equation}
+\min_\alpha \mathbb{E}\left[\sum_{n=0}^{N} \ell(\x[n], \u[n])\right]
+\end{equation}
+其中随机变量来自概率密度
+\begin{align}
+\x[0] &\sim p_0(\x), \\
+\x[n] &\sim p(\x[n]|\x[n-1], \u[n-1]), \\
+\u[n] &\sim p_\alpha(\u[n]|\x[n]).
+\end{align}
+
+最后一个方程是控制策略的概率表示——在每个时间步，动作$\u$是从以当前状态$\x$为条件的分布中抽取的。
+
+当然，控制界也在类似的想法下研究了这些想法，例如，在极值寻找控制和迭代学习控制的保护伞下。我将尽可能在可能的时候建立联系。
+
+\section{策略梯度方法}
+
+强化学习中策略搜索的标准方法之一是通过评估一些样本轨迹来估计期望长期成本相对于策略参数的梯度，然后执行（随机）梯度下降。许多这些所谓的"策略梯度"算法利用了一个称为似然比方法的推导，它可能在文献[2]中首次描述，然后在REINFORCE算法[3]中普及。它基于看起来像是使用对数来估计梯度的技巧；我觉得这个技巧通常以一种神秘的气氛呈现。让我们确保我们理解它。
+
+\subsection{似然比方法（又称REINFORCE）}
+
+让我们从一个随机函数的简单优化开始：
+\begin{equation}
+\min_\alpha \mathbb{E}\left[g(\x)\right] \text{ 其中 } \x \sim p_\alpha(\x)
+\end{equation}
+
+希望符号清楚？$\x$是一个随机向量，从分布$p_\alpha(\x)$中抽取，下标表示分布依赖于参数向量$\alpha$。这个函数的梯度是什么？REINFORCE推导是
+\begin{align}
+\frac{\partial}{\partial \alpha} \mathbb{E}\left[g(\x)\right] &= \frac{\partial}{\partial \alpha} \int d\x \, g(\x) p_\alpha(\x) \\
+&= \int d\x \, g(\x) \frac{\partial}{\partial \alpha} p_\alpha(\x) \\
+&= \int d\x \, g(\x) p_\alpha(\x) \frac{\partial}{\partial \alpha} \log p_\alpha(\x) \\
+&= \mathbb{E}\left[g(\x) \frac{\partial}{\partial \alpha} \log p_\alpha(\x)\right].
+\end{align}
+
+为了实现这一点，我们使用了对数的导数：
+\begin{align}
+y &= \log u \\
+\frac{\partial y}{\partial u} &= \frac{1}{u} \frac{\partial u}{\partial x}
+\end{align}
+来写
+\begin{equation}
+\frac{\partial}{\partial \alpha} p_\alpha(\x) = p_\alpha(\x) \frac{\partial}{\partial \alpha} \log p_\alpha(\x).
+\end{equation}
+
+这提出了一个简单的蒙特卡罗算法来估计策略梯度：抽取$N$个随机样本$\x_i$，然后估计梯度为
+\begin{equation}
+\frac{\partial}{\partial \alpha} \mathbb{E}\left[g(\x)\right] \approx \frac{1}{N} \sum_i g(\x_i) \frac{\partial}{\partial \alpha} \log p_\alpha(\x_i).
+\end{equation}
+
+这个技巧在最优控制情况下更加强大。对于有限时域问题，我们有
+\begin{equation}
+\frac{\partial}{\partial \alpha} \mathbb{E}\left[\sum_{n=0}^{N} \ell(\x[n], \u[n])\right] = \int d\x[\cdot] d\u[\cdot] \frac{\partial}{\partial \alpha}\left[\sum_{n=0}^{N} \ell(\x[n], \u[n])\right] p_\alpha(\x[\cdot], \u[\cdot])
+\end{equation}
+\begin{equation}
+= \mathbb{E}\left[\left(\sum_{n=0}^{N} \ell(\x[n], \u[n])\right) \frac{\partial}{\partial \alpha} \log p_\alpha(\x[\cdot], \u[\cdot])\right],
+\end{equation}
+其中$\x[\cdot]$是整个轨迹$\x[0], \ldots, \x[N]$的简写，并且
+\begin{equation}
+p_\alpha(\x[\cdot], \u[\cdot]) = p_0(\x[0]) \left(\prod_{k=1}^{N} p(\x[k]|\x[k-1], \u[k-1])\right) \left(\prod_{k=0}^{N} p_\alpha(\u[k]|\x[k])\right).
+\end{equation}
+
+取对数我们有
+\begin{equation}
+\log p_\alpha(\x[\cdot], \u[\cdot]) = \log p_0(\x[0]) + \sum_{k=1}^{N} \log p(\x[k]|\x[k-1], \u[k-1]) + \sum_{k=0}^{N} \log p_\alpha(\u[k]|\x[k]).
+\end{equation}
+
+只有最后几项依赖于$\alpha$，这产生了
+\begin{align}
+&\frac{\partial}{\partial \alpha} \mathbb{E}\left[\sum_{n=0}^{N} \ell(\x[n], \u[n])\right] = \mathbb{E}\left[\left(\sum_{n=0}^{N} \ell(\x[n], \u[n])\right) \left(\sum_{k=0}^{N} \frac{\partial}{\partial \alpha} \log p_\alpha(\u[k]|\x[k])\right)\right] \\
+&= \mathbb{E}\left[\sum_{n=0}^{N} \left(\ell(\x[n], \u[n]) \sum_{k=0}^{n} \frac{\partial}{\partial \alpha} \log p_\alpha(\u[k]|\x[k])\right)\right],
+\end{align}
+其中最后一步使用了$\mathbb{E}\left[\ell(\x[n], \u[n]) \frac{\partial}{\partial \alpha} \log p_\alpha(\u[k]|\x[k])\right] = 0$对所有$k > n$的事实。
+
+这个更新应该让你感到惊讶。它说，我可以仅通过取策略的梯度来找到长期成本的梯度……但不需要植物的梯度，也不需要成本的梯度！直观上，可以通过在闭环系统的多个（随机）轨迹推出上评估策略，评估每条轨迹上的成本，然后增加与较低长期成本相关的行动在策略中的采取概率来获得梯度。
+
+这个推导通常被呈现为策略梯度推导。这个恒等式当然是正确的，但我更愿意你将其视为获得策略梯度的一种方式。这是一个特别聪明的方式，因为它使用了我们在强化学习中拥有的确切信息——我们可以访问瞬时成本$\ell(\x[n], \u[n])$，以及策略——因此允许我们取策略的梯度——但完全不需要理解植物模型。虽然它很聪明，但它不是特别高效——蒙特卡罗期望值的近似具有高方差，因此需要许多样本才能进行准确估计。其他推导是可能的，有些甚至更简单，还有一些确实利用植物梯度的推导（如果你有访问权限），这些在有限样本近似中表现不同。
+
+在本节的剩余部分，我想深入挖掘，尝试更好地理解随机更新的性质，以帮助你理解我的意思。
+
+\subsection{样本效率}
+
+让我们退一步，更普遍地思考如何在黑盒（无约束）优化中使用梯度下降。想象你有一个简单的优化问题：
+\begin{equation}
+\min_\alpha g(\alpha),
+\end{equation}
+你可以直接评估$g()$，但不能$\frac{\partial g}{\partial \alpha}$。你如何执行梯度下降？
+
+在没有解析梯度信息的情况下估计梯度的标准技术是有限差分方法[4]。估计梯度的有限差分方法涉及独立地对每个维度中的输入参数进行相同的小扰动$\epsilon$，并使用：
+\begin{equation}
+\frac{\partial g}{\partial \alpha_i} \approx \frac{g(\alpha + \epsilon_i) - g(\alpha)}{\epsilon},
+\end{equation}
+其中$\epsilon_i$是第$i$行有$\epsilon$、其他地方为零的列向量。有限差分方法在计算上可能非常昂贵，需要为每个梯度步进行$n+1$次函数评估，其中$n$是输入向量的长度。
+
+如果每次函数评估都很昂贵呢？也许这意味着拿起一个物理机器人并为每次$g()$的评估运行10秒钟。突然之间，试图用最少的$g()$评估次数来优化成本函数变得很有价值。这就是强化学习中的游戏——它通常被称为RL的样本复杂性。我们能用更少的评估来执行梯度下降吗？
+
+\subsection{随机梯度下降}
+
+这引出了近似梯度下降或"随机"梯度下降的问题。将成本景观视为李雅普诺夫函数$^\dagger$，那么任何向下移动的更新最终都将达到最优。更一般地，任何平均向下移动的更新最终都将达到最小值……有时"随机"梯度下降更新偶尔向上移动但平均向下移动甚至可以具有理想的性质，比如跳出小的局部最小值。下图给出了一些直观的图形；对于随机梯度方法的正式处理，参见例如文献[5]。
+
+\textit{图20.1 - 二次成本函数的随机梯度下降。}
+
+\subsection{权重扰动算法}
+
+考虑对每个维度独立进行采样，考虑对参数向量$\alpha$进行一次小的随机变化$\beta$。现在考虑形式为
+\begin{equation}
+\Delta \alpha = -\eta \left[g(\alpha + \beta) - g(\alpha)\right] \beta.
+\end{equation}
+的更新。
+
+这里的直觉是，如果$g(\alpha + \beta) < g(\alpha)$，那么$\beta$是一个好的变化，我们将朝$\beta$的方向移动。如果成本增加了，那么我们将朝相反方向移动。假设函数是光滑的且$\beta$很小，那么我们总是在李雅普诺夫函数上向下移动。
+
+更有趣的是，平均而言，更新实际上是在真实梯度的方向上。为了看到这一点，再次假设函数局部光滑且$\beta$很小，写泰勒展开：
+\begin{equation}
+g(\alpha + \beta) \approx g(\alpha) + \frac{\partial g}{\partial \alpha} \beta.
+\end{equation}
+
+现在我们有
+\begin{align}
+\Delta \alpha &\approx -\eta \left[\frac{\partial g}{\partial \alpha} \beta\right] \beta = -\eta \beta \beta^T \frac{\partial g}{\partial \alpha}^T \\
+\mathbb{E}[\Delta \alpha] &\approx -\eta \mathbb{E}\left[\beta \beta^T\right] \frac{\partial g}{\partial \alpha}^T
+\end{align}
+
+如果我们独立地从零均值和方差$\sigma_\beta^2$的分布中选择$\beta$的每个元素，或$\mathbb{E}[\beta_i] = 0$，$\mathbb{E}[\beta_i \beta_j] = \sigma_\beta^2 \delta_{ij}$，那么我们有
+\begin{equation}
+\mathbb{E}[\Delta \alpha] \approx -\eta \sigma_\beta^2 \frac{\partial g}{\partial \alpha}^T.
+\end{equation}
+
+注意，分布$p_\alpha(\x)$不需要是高斯的，但正是分布的方差决定了梯度上的缩放。
+
+\subsection{使用估计基线的权重扰动}
+
+上面的权重扰动更新需要我们对每个参数更新进行两次函数评估$[g(\alpha + \beta)$和$g(\alpha)]$。与有限差分方法相比，这很低，但让我们看看我们是否可以做得更好。如果，而不是对每个更新评估两次函数$[g(\alpha + \beta)$和$g(\alpha)]$，我们用从前面试验获得的估计器$\hat{g(\alpha)}$替换$g(\alpha)$的评估呢？换句话说，考虑形式为
+\begin{equation}
+\Delta \alpha = -\frac{\eta}{\sigma_\beta^2} \left[g(\alpha + \beta) - b\right] \beta
+\end{equation}
+的更新。
+
+估计器可以采取多种形式，但也许最简单的是基于（第$n$次试验之后的）更新
+\begin{equation}
+b[n+1] = \gamma g[n] + (1-\gamma) b[n], \quad b[0] = 0, \quad 0 \leq \gamma \leq 1,
+\end{equation}
+其中$\gamma$参数化了移动平均。让我们计算更新的期望值，使用我们上面使用的相同泰勒展开：
+\begin{align}
+\mathbb{E}[\Delta \alpha] &= -\frac{\eta}{\sigma_\beta^2} \mathbb{E}\left[\left[g(\alpha) + \frac{\partial g}{\partial \alpha} \beta - b\right] \beta\right] \\
+&= -\frac{\eta}{\sigma_\beta^2} \mathbb{E}\left[[g(\alpha) - b] \beta\right] - \frac{\eta}{\sigma_\beta^2} \mathbb{E}\left[\beta \beta^T\right] \frac{\partial g}{\partial \alpha}^T \\
+&= -\eta \frac{\partial g}{\partial \alpha}^T
+\end{align}
+
+换句话说，基线不影响我们的基本结果——期望更新是在梯度的方向上。注意，这个计算适用于任何与$\beta$不相关的基线估计器，如果估计器是前面试验性能的函数，它应该是这样。
+
+虽然使用估计基线不影响平均更新，但它可以对算法的性能产生巨大影响。正如我们将在后面的一节中看到的，如果$g$的评估是随机的，那么使用基线估计器的更新实际上可以优于使用直接函数评估的更新。
+
+让我们取$b=0$的极端情况。这似乎是一个非常糟糕的主意……在每一步中，我们将朝每个随机扰动的方向移动，但我们会根据评估的成本或多或少地朝那个方向移动。平均而言，我们仍然会朝真实梯度的方向移动，但这只是因为我们最终会比我们向上移动更多地向下移动。这感觉非常天真。
+
+\subsection{具有加性高斯噪声的REINFORCE}
+
+现在让我们考虑REINFORCE更新的简单形式：
+\begin{equation}
+\frac{\partial}{\partial \alpha} \mathbb{E}\left[g(\x)\right] = \mathbb{E}\left[g(\x) \frac{\partial}{\partial \alpha} \log p_\alpha(\x)\right].
+\end{equation}
+
+结果发现权重扰动是一个REINFORCE算法。为了看到这一点，取$\x = \alpha + \beta$，$\beta \in \mathcal{N}(0, \sigma^2)$，有
+\begin{align}
+p_\alpha(\x) &= \frac{1}{(2\pi\sigma^2)^N} e^{-\frac{(\x-\alpha)^T(\x-\alpha)}{2\sigma^2}} \\
+\log p_\alpha(\x) &= -\frac{(\x - \alpha)^T(\x - \alpha)}{2\sigma^2} + \text{不依赖于}\alpha\text{的项} \\
+\frac{\partial}{\partial \alpha} \log p_\alpha(\x) &= \frac{1}{\sigma^2} (\alpha - \x)^T = \frac{1}{\sigma^2} \beta^T.
+\end{align}
+
+如果我们为每次蒙特卡洛评估只使用单次试验，那么REINFORCE更新是
+\begin{equation}
+\Delta \alpha = -\frac{\eta}{\sigma^2} g(\alpha + \beta) \beta,
+\end{equation}
+这正是权重扰动更新（上面讨论的$b=0$的疯狂版本）。虽然平均而言它将朝梯度的方向移动，但它可能是高度低效的。在实践中，人们使用比单次试验多得多的样本来估计策略梯度。
+
+\subsection{总结}
+
+使用来自REINFORCE的对数概率的策略梯度"技巧"提供了一种估计真实策略梯度的方法。它不是获得策略梯度的唯一方式……事实上，对于平均在$\alpha$中线性且具有固定对角协方差的策略的情况，简单的权重扰动更新获得相同的梯度。它的聪明之处在于它利用了我们拥有的信息（瞬时成本值和策略的梯度），并且它提供了梯度的无偏估计（注意，取稍微错误的模型的梯度可能没有这种优点）。但它的低效率来自具有潜在非常高的方差。策略梯度的方差减少，通常通过基线估计，仍然是一个活跃的研究领域。
+
+\section{通过信噪比的样本性能}
+
+\subsection{权重扰动的性能}
+
+REINFORCE/权重扰动更新的简单性使它们很容易应用于任意复杂性的问题。但该算法的一个主要担忧是其性能——虽然我们已证明更新平均而言是在真实梯度的方向上，但它仍然可能需要禁止数量的计算才能达到局部最小值。
+
+在本节中，我们将通过研究其信噪比（SNR）来研究权重扰动算法的性能。这个想法在文献[1]中探讨过——我的目标只是给你一点味道。SNR是信号中的功率（这里期望更新在真实梯度的方向上）与噪声中的功率（更新的剩余分量，所以$\Delta \alpha = -\eta \frac{\partial g}{\partial \alpha}^T + \text{噪声}$）的比率$^\dagger$：
+\begin{equation}
+\text{SNR} = \frac{\left\|-\eta \frac{\partial g}{\partial \alpha}^T\right\|^2}{\mathbb{E}\left[\left\|\Delta \alpha + \eta \frac{\partial g}{\partial \alpha}^T\right\|^2\right]}.
+\end{equation}
+
+在无偏更新的特殊情况下，方程简化为：
+\begin{equation}
+\text{SNR} = \frac{\mathbb{E}[\Delta \alpha]^T \mathbb{E}[\Delta \alpha]}{\mathbb{E}\left[(\Delta \alpha)^T (\Delta \alpha)\right] - \mathbb{E}[\Delta \alpha]^T \mathbb{E}[\Delta \alpha]}.
+\end{equation}
+
+对于权重扰动更新，我们有：
+\begin{align}
+\mathbb{E}[\Delta \alpha]^T \mathbb{E}[\Delta \alpha] &= \eta^2 \frac{\partial g}{\partial \alpha} \frac{\partial g}{\partial \alpha}^T = \eta^2 \sum_{i=1}^{N} \left(\frac{\partial g}{\partial \alpha_i}\right)^2, \\
+\mathbb{E}\left[(\Delta \alpha)^T (\Delta \alpha)\right] &= \frac{\eta^2}{\sigma_\beta^4} \mathbb{E}\left[[g(\alpha + \beta) - g(\alpha)]^2 \beta^T \beta\right] \\
+&\approx \frac{\eta^2}{\sigma_\beta^4} \mathbb{E}\left[\left(\frac{\partial g}{\partial \alpha} \beta\right)^2 \left(\sum_i \beta_i^2\right)\right] \\
+&= \frac{\eta^2}{\sigma_\beta^4} \mathbb{E}\left[\left(\sum_i \frac{\partial g}{\partial \alpha_i} \beta_i\right)^2 \left(\sum_k \beta_k^2\right)\right] \\
+&= \frac{\eta^2}{\sigma_\beta^4} \mathbb{E}\left[\left(\sum_i \frac{\partial g}{\partial \alpha_i} \beta_i\right) \left(\sum_j \frac{\partial g}{\partial \alpha_j} \beta_j\right) \left(\sum_k \beta_k^2\right)\right] \\
+&= \frac{\eta^2}{\sigma_\beta^4} \sum_{i,j,k} \frac{\partial g}{\partial \alpha_i} \frac{\partial g}{\partial \alpha_j} \mathbb{E}[\beta_i \beta_j \beta_k^2].
+\end{align}
+
+\begin{equation}
+\mathbb{E}[\beta_i \beta_j \beta_k^2] = \begin{cases}
+0 & i \neq j \\
+\sigma_\beta^4 & i = j \neq k \\
+\mu_4(\beta) & i = j = k
+\end{cases}
+\end{equation}
+
+其中$\mu_n(z)$是$z$的$n$阶中心矩：
+\begin{equation}
+\mu_n(z) = \mathbb{E}\left[(z - \mathbb{E}[z])^n\right].
+\end{equation}
+
+把它们放在一起，我们有：
+\begin{align}
+\text{SNR} &= \frac{\eta^2 \sum_i \left(\frac{\partial g}{\partial \alpha_i}\right)^2}{\eta^2 (N-1) \sum_i \left(\frac{\partial g}{\partial \alpha_i}\right)^2 + \eta^2 \frac{\mu_4(\beta)}{\sigma_\beta^4} \sum_i \left(\frac{\partial g}{\partial \alpha_i}\right)^2} \\
+&= \frac{1}{N - 1 + \frac{\mu_4(\beta)}{\sigma_\beta^4}}.
+\end{align}
+
+\begin{example}[加性高斯噪声的信噪比]
+对于从$\beta_i$从高斯分布抽取的情况，我们有$\mu_1 = 0$，$\mu_2 = \sigma_\beta^2$，$\mu_3 = 0$，$\mu_4 = 3\sigma_\beta^4$，将上述表达式简化为：
+\begin{equation}
+\text{SNR} = \frac{1}{N + 2}.
+\end{equation}
+\end{example}
+
+\begin{example}[加性均匀噪声的信噪比]
+对于从$\beta_i$从$[-a, a]$上的均匀分布抽取的情况，我们有$\mu_1 = 0$，$\mu_2 = \frac{a^2}{3} = \sigma_\beta^2$，$\mu_3 = 0$，$\mu_4 = \frac{a^4}{5} = \frac{9}{5}\sigma_\beta^4$，将上述简化为：
+\begin{equation}
+\text{SNR} = \frac{1}{N - \frac{4}{15}}.
+\end{equation}
+\end{example}
+
+使用SNR的性能计算可用于在实践中设计算法的参数。例如，基于这些结果，很明显，通过均匀分布添加的噪声在$N$非常小时产生比高斯噪声情况更好的梯度估计，但对于大$N$，这些差异可以忽略不计。
+
+关于加性噪声大小的类似计算（由$\sigma_\beta$缩放）可以产生洞察。本节中的计算似乎暗示较大的$\sigma_\beta$只能减少方差，克服基线估计器$b$中的误差或噪声；这是我们一阶泰勒展开的缺点。如果成本函数在参数中不是线性的，那么高阶项的检查表明，较大的$\sigma_\beta$可以增加SNR。具有二阶泰勒展开的推导留作练习。
+
+\section*{参考文献}
+
+\begin{enumerate}
+\item John W. Roberts, "Motor Learning on a Heaving Plate via Improved-SNR Algorithms", February, 2009.
+
+\item Peter W. Glynn, "Likelihood ratio gradient estimation for stochastic systems", \textit{Communications of the ACM}, vol. 33, no. 10, pp. 75--84, oct, 1990.
+
+\item R.J. Williams, "Simple statistical gradient-following algorithms for connectionist reinforcement learning", \textit{Machine Learning}, vol. 8, pp. 229-256, 1992.
+
+\item William H. Press and Saul A. Teukolsky and William T. Vetterling and Brian P. Flannery, "Numerical Recipes in C: The Art of Scientific Computing", \textit{Cambridge University Press}, 1992.
+
+\item Dimitri P Bertsekas, "Nonlinear programming", \textit{Athena scientific Belmont}, 1999.
+\end{enumerate}
+
+\end{document}

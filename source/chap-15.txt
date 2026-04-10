@@ -1,0 +1,306 @@
+CHAPTER 15
+Output     Feedback                                                        (aka
+Pixels-to-Torques)
+In this chapter we will finally start considering systems of the form:
+
+                              x[n + 1] = f (x[n], u[n], w[n])
+                                y[n] = g(x[n], u[n], v[n]),
+
+where most of these symbols have been described before, but we have now added
+y[n] as the output of the system, and v[n] which is representing "measurement noise"
+and is typically the output of a random process. In other words, we'll finally start
+addressing the fact that we have to make decisions based on sensor measurements
+-- most of our discussions until now have tacitly assumed that we have access to the
+true state of the system for use in our feedback controllers (and that's already been
+a hard problem).
+
+In some cases, we will see that the assumption of "full-state feedback" is not so bad
+-- we do have good tools for state estimation from raw sensor data. But even our
+best state estimation algorithms do add some dynamics to the system in order to
+filter out noisy measurements; if the time constants of these filters is near the time
+constant of our dynamics, then it becomes important that we include the dynamics
+of the estimator in our analysis of the closed-loop system.
+
+In other cases, it's entirely too optimistic to design a controller assuming that we
+will have an estimate of the full state of the system. Some state variables might
+be completely unobservable, others might require specific "information-gathering"
+actions on the part of the controller.
+
+For me, the problem of robot manipulation is one important application domain
+where more flexible approaches to output feedback become critically important.
+Imagine you are trying to design a controller for a robot that needs to button the
+buttons on your shirt. Our current tools would require us to first estimate the state of
+the shirt (how many degrees of freedom does my shirt have?); but certainly the full
+state of my shirt should not be required to button a single button. Or if you want to
+program a robot to make a salad -- what's the state of the salad? Do I really need to
+know the positions and velocities of every piece of lettuce in order to be successful?
+These questions are (finally) getting a lot of attention in the research community
+these days, under the umbrella of "learning state representations". But what does it
+mean to be a good state representation? There are a number of simple lessons from
+output feedback in control that can shed light on this fundamental question.
+
+
+15.1 BACKGROUND
+
+15.1.1 The classical perspective
+
+To some extent, this idea of calling out "output feedback" as an advanced topic is
+a relatively new problem. Before state-space and optimization-based approaches to
+control ushered in "modern control", we had "classical control". Classical control
+focused predominantly (though not exclusively) on linear time-invariant (LTI)
+systems, and made very heavy use of frequency-domain analysis (e.g. via the Fourier
+Transform/Laplace Transform). There are many excellent books on the subject; [1, 2]
+are nice examples of modern treatments that start with state-space representations
+but also treat the frequency-domain perspective. "Pole placement" and "loop
+shaping" are some of the tools of this trade.
+
+What's important for us to acknowledge here is that in classical control, basically
+everything was built around the idea of output feedback. The fundamental concept
+is the transfer function of a system, which is a input-to-output map (in frequency
+domain) that can completely characterize an LTI system. Core concepts like pole
+placement and loop shaping were fundamentally addressing the challenge of output
+feedback that we are discussing here. Sometimes I feel that, despite all of the
+things we've gained with modern, optimization-based control, I worry that we've lost
+something in terms of considering rich characterizations of closed-loop performance
+(rise time, dwell time, overshoot, ...) and perhaps even in practical robustness of our
+systems to unmodeled errors.
+
+
+15.1.2 From pixels to torques
+
+Just like some of our oldest approaches to control were fundamentally solving an
+output feedback problem, some of our newest approaches to control are doing it,
+too. Deep learning has revolutionized computer vision, and "deep imitation learning"
+and "deep reinforcement learning" have been a recent source of many impressive
+demonstrations of control systems that can operate directly from pixels (e.g.
+consuming the output of a deep perception system), without explicitly representing
+nor estimating the full state of the system. Unfortunately, the success or failure
+of these methods are not yet well understood, and they often require a great
+deal of artisanal tuning and an embarrassing (sometimes prohibitive) amount of
+computation.
+
+The synthesis of ideas between machine learning (both theoretical and applied) and
+control theory is one of the most exciting and productive frontiers for research today.
+I am highly optimistic that we will be able to uncover the underlying principles and
+help transition this budding field into a technology. I hope that summarizing some of
+the key lessons from control here can help.
+
+
+15.2 STATIC OUTPUT FEEDBACK
+One of the extremely important almost unstated lessons from dynamic programming
+with additive costs and the Bellman equation is that the optimal policy can always
+be represented as a function u ∗ = π ∗ (x). So far in these notes, we've assumed
+that the controller has direct access to the true state, x. In this chapter, we are
+finally removing that assumption. Now the controller only has direct access to the
+potentially noisy observations y.
+
+So the natural first question to ask might be, what happens if we write our policies
+now as a function, u = π(y)? This is known as "static" output feedback, in contrast
+to "dynamic" output feedback where the controller is not a static function, but is
+itself another input-output dynamical system. Unfortunately, in the general case it
+is not the case that optimal policies can be perfectly represented with static output
+feedback. But one can still try to solve an optimal control problem where we restrict
+our search to static policies; our goal will be to find the best controller in this class
+to minimize the cost.
+
+
+15.2.1 A hardness result
+
+We've already seen an example of a very simple linear control problem where the set
+of stabilizing feedback gains formed a disconnected set -- which is suggestive that
+it could be a difficult problem for optimization. For some other problems in control,
+we've been able to find a convex reparametrization.
+
+Unfortunately, [3] showed that the question of whether a stabilizing static output
+feedback u = −Ky even exists for a given system of the form
+
+                                ẋ = Ax + Bu,   y = Cx,
+
+is NP-hard. Many of the strongest results from H 2 and H ∞ design, for instance, are
+limited to dynamic controllers that can effectively reconstruct the entire state.
+
+Just because this problem is NP-hard doesn't mean we can't find good controllers
+in practice. Some of the recent results from reinforcement learning have reminded
+us of this. We should not expect an efficient globally optimal algorithm that works
+for every problem instance; but we should absolutely keep working on the problem.
+Perhaps the class of problems that our robots will actually encounter in the real
+world is a easier than this general case (the standard examples of bad cases in linear
+systems, e.g. with interleaved poles and zeros, do feel a bit contrived and unlikely to
+occur in practice).
+
+
+15.2.2 Via policy search
+
+Searching for the best controller within a parametric class of policies is generally
+referred to as policy search. If we do policy search on a class of static output
+feedback policies, how well does it perform? Of course, the answer depends on the
+particular governing equations (for instance, y = x is a perfectly reasonable output,
+and in this case the policy can be optimal). But we also have very simple counter-
+examples which demonstrate that the set of even stabilizing static output feedback
+controllers can form a disconnected set.
+
+
+15.3 OBSERVER-BASED FEEDBACK
+Since we know so much about designing full-state feedback controllers, one of the
+most natural (and dominant) approaches to control is to first design an observer
+(aka "state estimator"), and then to use state feedback. Famously, this approach
+is actually optimal for the quadratic regular objective on linear-Gaussian systems
+(LQG) -- this is known as the "separation principle". But it is certainly not optimal in
+general!
+15.3.1 Luenberger Observer
+
+15.3.2 Linear Quadratic Regulator w/ Gaussian Noise
+(LQG)
+
+15.3.3 Partially-observable Markov Decision Processes
+
+15.3.4 Trajectory optimization with Iterative LQG
+
+15.4 DISTURBANCE-BASED FEEDBACK
+There is an interesting alternative to trying to observe/estimate the true state of
+the system, which can in some cases lead to convex formulations of the output-
+feedback objective. Rather than estimate the state (or belief state), one can try
+to estimate instead the disturbances which cause the state to deviate from the
+nominal trajectory, and design a feedback controller as a function of the disturbance.
+This is an old but important idea which was made famous first as the Youla
+parameterization (alternatively "Q-parameterization"). In the time domain this
+typically leads to controllers which are "unrolled in time" and depend on a
+potentially infinite history of disturbances; common practice it to approximate these
+with a finite-impulse response (FIR) truncation. One could imagine extracting a
+state-space realization of these FIR responses using the techniques from linear
+system identification [4].
+
+We can understand the essence of this idea with a simple extension of the LQR with
+least-squares derivation... (it's a work in progress!)
+
+Given the state space equations:
+
+                               x[n + 1] = Ax[n] + Bu[n] + w[n],
+
+Consider parameterizing an output feedback policy of the form
+                                                  n−1
+                                                  ∑
+                              u[n] = K 0 [n]x 0 + i=1 K i [n]w[n − i],
+
+then the closed-loop state is convex in the control parameters, K:
+                            n−1                          n−1 n−1
+                            ∑                            ∑∑
+             x[n] =(A n + i=0 A n−i−1 BK 0 [i])x 0 + j=0 i=0 A n−i−1 BK j [i]w[i − j],
+
+
+and therefore objectives that are convex in x and u (like LQR) are also convex in K.
+Moreover, we can calculate w[n] by the time that it is needed given our observations
+of x[n + 1], x[n], and knowledge of u[n].
+
+We can extend this to output disturbance-based feedback:
+
+                               x[n + 1] = Ax[n] + Bu[n] + w[n],
+                                     y[n] = Cx[n] + v[n],
+
+by parameterizing an output feedback policy of the form
+                                                   n−1
+                                                   ∑
+                             u[n] = K 0 [n]y[0] + i=1 K i [n]e[n − i],
+
+where e[n] =. . . [5].
+15.4.1 System-Level Synthesis
+
+15.5 OPTIMIZING DYNAMIC POLICIES
+
+15.5.1 Convex reparameterizations of H 2 , H ∞ , and LQG
+
+DGKF (solving two Riccati equations)[6]
+
+Scherer's convex reparameterizations of LQG[7, §4.2].
+
+
+15.5.2 Policy gradient for LQG
+
+15.5.3 Sums-of-squares alternations
+
+Coming soon. See, for instance, [8].
+
+
+15.5.4 Teacher-student learning
+
+15.6 FEEDBACK FROM PIXELS
+In my opinion, one of the most important advances in control in the last decade
+has been the introduction of high-rate feedback from cameras. This advance was
+enabled by the revolution in computer vision that came with deep learning.
+Especially in the domain of robotic manipulation, the value of this feedback is
+undeniable. Unfortunately, these sensors break many of the synthesis tools that
+we've discussed in the notes -- not only are they very high dimensional, but the space
+of RGB images is horrible and non-smooth. As of this writing, conventional wisdom
+is that model-based control does not have a lot to offer to this problem -- to design
+control from cameras, we are often limited to either imitation learning or black-box
+reinforcement learning. (I personally think that we have thrown the baby out with
+the bathwater, and consider a highly important research area to close this gap.)
+
+
+15.6.1 Visuomotor policies
+
+Visuomotor policies.
+
+Diffusion policies [9]. Transformer parameterizations [10].
+
+
+REFERENCES
+     1. Joao P. Hespanha, "Linear Systems Theory", Princeton Press , 2009.
+
+     2. Karl Johan {\AA}str{\"o}m and Richard M Murray, "Feedback systems:
+        an introduction for scientists and engineers", Princeton university press ,
+        2010.
+
+     3. Vincent Blondel and John N Tsitsiklis, "{NP}-hardness of some linear
+        control design problems", SIAM journal on control and optimization, vol. 35,
+        no. 6, pp. 2118--2127, 1997.
+
+     4. James Anderson and Nikolai Matni, "Structured state space realizations
+        for SLS distributed controllers", 2017 55th Annual Allerton Conference on
+        Communication, Control, and Computing (Allerton) , pp. 982-987, 2017.
+    5. Sadra Sadraddini and Russ Tedrake, "Robust Output Feedback Control
+       with Guaranteed Constraint Satisfaction", In the Proceedings of 23rd ACM
+       International Conference on Hybrid Systems: Computation and Control , pp.
+       12, April, 2020. [ link ]
+
+    6. John Doyle and Keith Glover and Pramod Khargonekar and Bruce Francis,
+       "State-space solutions to standard H 2 and H∞ control problems", 1988
+       American Control Conference , pp. 1691--1696, 1988.
+
+    7. Carsten Scherer and Siep Weiland, "Linear {Matrix} {Inequalities} in
+       {Control}", Online Draft , pp. 293, 2015.
+
+    8. Glen Chou and Russ Tedrake, "Synthesizing Stable Reduced-Order
+       Visuomotor Policies for Nonlinear Systems via Sums-of-Squares
+       Optimization", Under review , 2023. [ link ]
+
+    9. Cheng Chi and Siyuan Feng and Yilun Du and Zhenjia Xu and Eric
+       Cousineau and Benjamin Burchfiel and Shuran Song, "Diffusion Policy:
+       Visuomotor Policy Learning via Action Diffusion", Proceedings of Robotics:
+       Science and Systems , 2023.
+
+   10. Tony Z Zhao and Vikash Kumar and Sergey Levine and Chelsea Finn,
+       "Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware",
+       arXiv preprint arXiv:2304.13705, 2023.
+
+
+Previous Chapter               Table of contents                   Next Chapter
+Accessibility                                             © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for               Walking,        Running,         Swimming,            Flying,   and
+Manipulation
+
+Russ Tedrake
+
+                                                    © Russ Tedrake, 2024
+                                                 Last modified 2024-3-24.
+              How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                          Table of contents                         Next Chapter
+
+
+

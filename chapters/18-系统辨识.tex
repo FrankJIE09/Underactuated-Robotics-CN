@@ -1,0 +1,613 @@
+
+
+\section{引言}
+
+在这些笔记中，我的主要重点是构建在已知植物模型的情况下设计或分析控制系统的算法。事实上，我们在某些地方花了很多精力来理解模型中的结构（特别是机械手方程的结构），并试图编写利用该结构的算法。
+
+近年来，我们对机器人的雄心壮志已经发展到有必要质疑这一假设的程度。如果我们想编程一个机器人来叠衣服、在吐司上涂抹花生酱或做沙拉，那么我们绝对不应该假设我们只是被赋予了一个模型（以及估计该模型状态的能力）。这导致许多研究人员专注于强化学习中流行的"无模型"最优控制方法。但我担心纯粹的无模型方法是"把孩子和洗澡水一起倒掉"。我们拥有在给定模型的情况下做出长期决策的绝佳工具；无模型方法相应地要弱得多。
+
+所以在本章中，我想讨论学习模型的问题。这远非一个新问题。"系统辨识"这个领域与控制本身一样古老，但机器学习的新结果为我们的算法和分析增加了大量内容，特别是在高维和有限样本情况下。但在最近的机器学习热潮之前，系统辨识作为一个领域有着非常坚实的基础，对基本算法有着彻底的统计理解，至少在渐近情况下（数据量趋于无穷的极限）。机器学习理论为在线优化和有限样本情况带来了大量新结果。我对本章的目标是建立这些基础，并提供一些指针，以便你可以了解这个丰富主题的更多内容。
+
+\section{问题表述}
+
+\subsection{方程误差与仿真误差}
+
+我们的问题表述不可避免地始于数据。在实践中，如果我们有一个物理系统，使用数字电子仪器化，那么我们就有了一个系统，在其中我们可以以某个离散速率应用输入命令 $\u_n$，并以某个离散速率测量系统输出 $\y_n$。我们通常假设这些速率是固定的，并经常尝试拟合如下形式的状态空间模型：
+\begin{equation}
+\x[n+1] = f_\alpha(\x[n], \u[n]), \quad \y[n] = g_\alpha(\x[n], \u[n]),
+\end{equation}
+其中我在这里再次使用 $\alpha$ 表示参数向量。在这种情况下，一个自然的表述是最小化最小二乘估计目标：
+\begin{equation}
+\min_{\alpha, \x[0]} \sum_{n=0}^{N-1} \norm{\y[n] - \y_n}_2^2, \quad \text{满足 (1)}。
+\end{equation}
+
+我一开始写的是纯确定性模型，但一般来说，我们期望状态演化和测量都具有随机性。有时，正如我所写的，我们拟合一个确定性模型到数据，并依赖我们的最小二乘目标来捕捉误差；更一般地，我们将研究拟合随机模型到数据。
+
+我们经常将辨识过程分为两部分，首先根据输入-输出数据 $\u_n, \y_n$ 估计状态 $\hat{\x}_n$，然后在第二步中专注于估计状态演化动力学。动力学估计算法分为两大类：
+
+\begin{itemize}
+\item \textbf{方程误差} 仅最小化一步预测误差：
+\begin{equation}
+\min_\alpha \sum_{n=0}^{N-2} \norm{f_\alpha(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2.
+\end{equation}
+
+\item \textbf{仿真误差} 捕捉长期预测误差：
+\begin{equation}
+\min_\alpha \sum_{n=1}^{N-1} \norm{\x[n] - \hat{\x}_n}_2^2, \quad \text{满足 } \x[n+1] = f_\alpha(\x[n], \u_n), \x[0] = \hat{\x}_0.
+\end{equation}
+\end{itemize}
+
+方程误差表述通常导致更易处理的优化问题，但不幸的是，我们将看到，优化一步误差仍然可能导致任意大的仿真误差。因此，我们通常认为仿真误差是我们希望优化的真正目标，而方程误差只是潜在有用的替代目标。
+
+在这个模型学习框架内，我们将面临监督学习中关于样本效率和泛化的所有标准问题。
+
+\subsection{在线优化}
+
+理论机器学习为这个旧的系统辨识问题带来了许多新的视角。也许最相关的是在线优化的视角[1, 2, 3]。除了将表述改为考虑流式在线数据（相对于离线、批量分析），这个领域（重新）普及了决策理论中的一个古老思想：使用遗憾作为辨识的损失函数。
+
+在遗憾表述中，我们承认我们正在搜索的参数化模型类可能无法完美表示输入-输出数据。与其直接根据预测误差给我们打分，我们可以根据我们模型类中的最佳参数所做的预测相对于我们打分的预测来打分。对于方程误差表述，第 $N$ 步的遗憾 $R$ 将采取形式
+\begin{equation}
+R[N] = \sum_{n=0}^{N-2} \norm{f_\alpha(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2 - \min_{\alpha^*} \sum_{n=0}^{N-2} \norm{f_{\alpha^*}(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2.
+\end{equation}
+
+目标是生成一个在线学习算法，在每一步选择 $\alpha$ 以将遗憾降至零。这被证明是一个重要的区别，正如我们将在下面看到的。
+
+\subsection{用于控制的模型学习}
+
+到目前为止，我们纯粹将问题描述为捕捉系统的输入-输出行为。如果我们的目标是使用这个模型进行控制，那么由于多种原因，这可能不是正确的目标。
+
+首先，预测观察可能超出了我们做出最优决策所需的范围；文献[4]很好地讲述了这个故事。假设你正试图摆动并平衡一个推车-摆杆系统，其中唯一的传感器是相机。背景图像是不相关的；我们知道只有推车-摆杆的状态才重要。如果背景屏幕上正在播放电影，你不希望花费模型的所有表示能力来预测电影的下一帧，而以牺牲预测推车-摆杆下一状态为代价。这些挑战导致了一个关于学习任务相关模型/表示的活跃研究领域；我将在下面介绍基础知识后专门介绍一节。
+
+还有其他考虑因素。为了对控制有用，我们需要我们的模型的状态是（从在线观察）可观测的且可控的。模型复杂度也可能有权衡。如果我们学习动力学的线性模型，那么我们就有非常强大的控制设计工具可用，但我们可能无法捕捉世界的丰富动力学。如果我们学习太复杂的模型，那么我们的在线规划和控制技术可能成为瓶颈。文献[5]很好地阐述了这一点。在撰写本文时，我认为可以公平地说，深度学习模型能够描述难以置信的动力学丰富性，但我们用于基于这些模型做出决策的控制工具仍然非常薄弱。
+
+\section{机械系统的参数辨识}
+
+我在这些笔记中的主要关注点是（欠驱动）机械系统，但在辨识方面有一个重要的区别需要说明。对于一些机械系统，我们知道模型的结构，包括状态变量数量和运动学树的拓扑结构。像Spot或Atlas这样的腿部机器人是很好的例子——动力学当然是非平凡的，但方程的一般形式是已知的。在这种情况下，辨识任务实际上是估计结构化模型中参数的任务。这就是本节要讨论的主题。
+
+叠衣服或做沙拉的例子属于不同的类别。在这些例子中，我可能甚至不知道描述行为所需的状态变量数量。这将迫使我们对辨识问题进行更一般的检查，我们将在其余部分进行探讨。
+
+让我们从辨识一个典型的欠驱动机械系统开始，比如Acrobot、推车-摆杆或四旋翼，我们知道方程的结构，只需要拟合参数。我们将进一步假设我们有能力直接观察所有状态变量，尽管测量有噪声（例如，来自关节传感器和/或惯性测量单元）。我们很快将讨论的更强的状态估计算法假设有一个模型，因此我们通常不直接使用它们。
+
+在继续之前，花一分钟复习双摆机械手方程推导的例子。
+
+\subsection{运动学参数与标定}
+
+我们可以再次将多体方程中的参数分为运动学参数和动力学参数。运动学参数，如连杆长度，描述了运动学树中从一个关节到另一个关节的坐标变换。编写优化程序来标定这些参数当然是可能的；你可以在例如文献[6]的第11章中找到相当彻底的讨论。但我一般认为，如果你没有连杆长度的准确估计，那么你应该在投资非线性优化之前投资一把卷尺。
+
+一个值得注意的例外是关于关节偏移的标定。这一个在实践中可能是一个真正的麻烦。关节传感器可能滑动，一些机器人甚至使用相对旋转编码器，并依赖在每次机器人通电时将关节驱动到某个已知的硬关节限位来获得偏移。我曾在一个先进的机器人上工作，它有一个相当精心和痛苦的运学标定程序，涉及在关节上安装额外的硬件以确保它们处于已知位置，然后运行一个脚本。拥有一个昂贵和/或不可靠的标定程序可能会扼杀任何机器人项目。
+
+\begin{example}[Acrobot在标定误差下的平衡]
+小的运动学标定误差可能导致在试图稳定Acrobot等系统时出现大的稳态误差。我在这里整理了一个简单的笔记本来展示效果：
+
+我们来自鲁棒/随机控制的工具非常适合识别（和界定/最小化）这些敏感性，至少对于我们在LQR中使用的线性化模型是这样。
+\end{example}
+
+从数据中估计关节偏移的一般方法是将关节偏移作为参数写入方程，例如对于双摆，我们将前向运动学写为：
+\begin{equation}
+\vect{p}_1 = l_1 \begin{bmatrix} \sin(\theta_1 + \bar{\theta}_1) \\ -\cos(\theta_1 + \bar{\theta}_1) \end{bmatrix}, \quad \vect{p}_2 = \vect{p}_1 + l_2 \begin{bmatrix} \sin(\theta_1 + \bar{\theta}_1 + \theta_2 + \bar{\theta}_2) \\ -\cos(\theta_1 + \bar{\theta}_1 + \theta_2 + \bar{\theta}_2) \end{bmatrix}.
+\end{equation}
+
+我们试图获得末端执行器位置的独立测量（例如，来自运动捕捉，来自一些机器人安装的相机，或来自一些机械标定装置）及其相应的关节测量，以获得形式为 $\langle \vect{p}_2, \theta_1, \theta_2 \rangle$ 的数据点。然后我们可以解决一个小的非线性优化问题来估计关节偏移，以最小化最小二乘残差。
+
+如果运动学的独立测量不可用，则可以与动力学参数一起估计偏移，使用三角恒等式，例如 $s_{\theta+\bar{\theta}} = s_\theta c_{\bar{\theta}} + c_\theta s_{\bar{\theta}}$，然后（单独）在我们在下面讨论的"集总参数"中包含 $s_{\bar{\theta}}, c_{\bar{\theta}}$ 项。
+
+\subsection{估计惯性参数（和摩擦）}
+
+现在让我们思考一下估计多体系统惯性参数的问题。我们一直以形式书写操纵方程：
+\begin{equation}
+\mat{M}(\q)\ddot{\q} + \mat{C}(\q, \dot{\q})\dot{\q} = \vectau_g(\q) + \mat{B}\u + \text{摩擦等}.
+\end{equation}
+
+该方程中的每一项都可能依赖于我们试图估计的参数 $\alpha$。但这些参数以特定的结构化方式进入多体方程：逆动力学方程在惯性参数中是仿射的[7]。值得注意的是，前向动力学（求解 $\ddot{\q}$）涉及 $\mat{M}^{-1}(\q)$；这些动力学在参数中不是仿射的。将我们处理多体动力学作为 $\x[n+1] = f(\x[n], \u[n])$ 的通用系统辨识方法不会直接利用这种凸性。
+
+为了继续使用逆动力学表述，让我们首先为惯性选择参数化。文献[8]表明，刚体 $B$ 的惯性项的自然参数化是以密度加权矩矩阵表示的：
+\begin{align}
+m_B &= \iiint_{V_B} \rho(\x) dV \in \mathbb{R} \\
+\vect{h}_B &= \iiint_{V_B} \x \rho(\x) dV \in \mathbb{R}^3 \\
+\mat{\Sigma}_B &= \iiint_{V_B} \x\x^T \rho(\x) dV \in \mathbb{S}^3,
+\end{align}
+其中 $V_B$ 是体 $B$ 中的几何体积，积分符号是用于3D体积积分，$\mathbb{S}^3$ 是3x3（实）对称矩阵群。$m_B$ 是体的总质量，$\vect{h}_B$ 简单地是质量乘以质心位置，$\mat{\Sigma}_B$ 与更标准形式的惯性矩阵密切相关。积分中使用在体坐标系 $B$ 中表示的 $\x$，我们可以提取 $^B\vect{p}_{B_{\text{com}}} = \frac{1}{m} \vect{h}_B$ 和 $\mat{I}_{B/B_0} = \text{tr}(\mat{\Sigma}_B)\mat{I}_{3\times3} - \mat{\Sigma}_B$。由于 $\mat{\Sigma}_B$ 是对称的，我们可以在10个实数中总结体 $B$ 的所有惯性参数：
+\begin{equation}
+\alpha_B = [m_B, \vect{h}_B^T, \text{vec}_{\text{sym}}(\mat{\Sigma}_B)] \in \mathbb{R}^{10},
+\end{equation}
+其中 $\text{vec}_{\text{sym}}$ 将3x3对称矩阵的6个上三角元素转化为向量。自然，如果我们旨在同时估计多个体的参数，我们可以将它们组合成单个参数向量 $\alpha$。
+
+值得注意的是，逆动力学在这些参数中是仿射的。这意味着上述的机械手方程可以重构为形式
+\begin{equation}
+\mat{W}(\q_n, \dot{\q}_n, \ddot{\q}_n, \u_n) \alpha_B + \vect{w}_0(\q_n, \dot{\q}_n, \ddot{\q}_n, \u_n) = 0.
+\end{equation}
+
+我们有时将通过垂直堆叠在所有时间样本 $n$ 处评估的这些方程来组装的 $\mat{W}$ 称为"数据矩阵"。给定位置 $\q_n$ 和力矩测量 $\u_n$ 的数据轨迹，我们可以用（非因果）滤波估计 $\dot{\q}_n$ 和 $\ddot{\q}_n$。然后我们可以使用最小二乘估计来估计参数。因此，我们可以利用线性估计的所有强大结果和变体。例如，我们可以添加项来正则化估计（例如，保持接近初始猜测），并且我们可以为使用递归最小二乘的最优在线参数估计编写高效的递归估计器。我最喜欢的递归最小二乘算法使用增量QR分解[9]。
+
+并非所有 $\alpha_B$ 的值都描述物理上有效的惯性。例如，我们知道 $m_B$ 必须是正的。惯性矩阵本身也有约束。文献[8]表明，这些约束被精确地转录为"伪惯性"的正定性：
+\begin{equation}
+\mat{J}(\alpha_B) := \begin{bmatrix} \mat{\Sigma}_B & \vect{h}_B \\ \vect{h}_B^T & m_B \end{bmatrix} \succ 0.
+\end{equation}
+
+如果我们知道我们正在估计的体 $B$ 的几何形状，那么我们可以可选地对这些参数编写额外的凸约束。例如，我们知道质心必须位于几何的凸包内：
+\begin{equation}
+^B\vect{p}_{B_{\text{com}}} \in \text{conv}(V_B) \Rightarrow \vect{h}_B \in m_B \text{conv}(V_B).
+\end{equation}
+
+这个凸集的非负缩放仍然是一个凸集（称为集合的"透视"）。文献[8]还基于例如包含已知几何的最小体积Loewner-John椭球，给出了二阶矩矩阵的凸约束。
+
+这些额外的约束重要吗？在无限数据的极限下，人们可能希望最小二乘估计器能在没有约束的情况下获得正确的值。但有两个因素阻碍了这一理想。首先，我们经常希望在相对低数据的状态下操作。其次，重要的是要理解并非所有惯性参数都是可辨识的。例如，如果你想象一个用螺栓固定在桌子上的机器人手臂，其中第一个连杆是关于z轴的旋转。那么从这个机器人获得的数据量不会提供关于第一个连杆关于x和y轴的转动惯量的任何信息。天真地将这些参数包含在估计问题中不仅可能导致对不可辨识参数的估计不佳，甚至可能导致惯性参数的物理有效性约束变得空洞。
+
+处理不可辨识参数有两种通用方法。首先，我们可以将它们从优化中排除。有许多算法用于符号提取可辨识参数，但更常见（并且可能同样有效）的是简单地使用例如QR分解中 $R_1\alpha_l$ 来评估足够丰富的数据矩阵 $\mat{W}$ 的零空间，以找到不可辨识参数：
+\begin{equation}
+\mat{W} = \begin{bmatrix} \mat{Q}_1 & \mat{Q}_2 \end{bmatrix} \begin{bmatrix} \mat{R}_1 \\ \mat{0} \end{bmatrix} \Rightarrow \mat{W}\alpha_B = \mat{Q}_1(\mat{R}_1\alpha_B) = \mat{Q}_1\bar{\alpha}_B,
+\end{equation}
+其中 $\bar{\alpha}_B$ 是可辨识参数。要实现物理有效性约束，我们需要使用不可辨识参数的估计。或者，可以在完整参数上直接表述优化，并添加一个正则化项，该（理想情况下）在主目标零空间中操作，以将不可辨识参数推向先验估计。文献[10]对这种方法进行了彻底的处理，并提供了几何一致正则化器的凸表述，他们称之为熵散度。
+
+最小二乘逆动力学表述还允许同时拟合许多其他进入线性动力学的相关动力学参数。这些包括反射惯性（作为对角矩阵乘以 $\ddot{\q}$）、关节摩擦（作为乘以 $\dot{\q}$ 符号的常数力矩）和阻尼（作为 $\dot{\q}$ 的线性倍数）。
+
+请允许我提及关于数值缩放的一个微妙点。最小二乘逆动力学表述（3）中的所有方程都具有力矩单位。但机器人手臂基连杆上使用的力矩在数值上可能比对应于更远端关节的力矩大得多。文献[10]通过首先解决无约束最小二乘问题，然后将此解的误差协方差带入约束最小二乘优化的目标函数来解决这个问题。这有助于使最小二乘目标坐标独立。
+
+\begin{example}[Kuka iiwa的惯性辨识]
+解决这里描述的最小二乘优化，受凸（半定）约束约束，需要解决小型半定程序。有一些不错的工作致力于导致无约束、光滑但非凸优化问题的参数化，可以用例如梯度下降来解决[11]。在某些情况下，仍然可以保证所有局部最小值都是全局最小值。但通过与作者交谈，我的印象是半定规划公式的数值可能明显更好，如果SDP求解器可用，应该优先考虑。
+\end{example}
+
+\subsection{通过集总参数进行运动学和惯性同时辨识}
+
+尽管强烈建议将运动学和惯性估计分开，但在需要时可以进行一定程度的联合估计。我们知道逆动力学在惯性参数中是仿射的。但结果发现它也可以写成在"集总参数"中是仿射的：不依赖于数据的惯性和运动学的非线性组合。我觉得最好用几个简单的例子来解释这一点。
+
+\begin{example}[简单摆的集总参数]
+现在熟悉的简单摆运动方程是
+\begin{equation}
+ml^2\ddot{\theta} + b\dot{\theta} + mgl\sin\theta = \tau.
+\end{equation}
+对于参数估计，我们将此分解为
+\begin{equation}
+\begin{bmatrix} \ddot{\theta} & \dot{\theta} & \sin\theta \end{bmatrix} \begin{bmatrix} ml^2 \\ b \\ mgl \end{bmatrix} - \tau = 0.
+\end{equation}
+项 $ml^2$、$b$ 和 $mgl$ 一起形成"集总参数"。
+\end{example}
+
+花一点时间反思这个因式分解是值得的。首先，它确实代表了关于多体方程的某种特殊陈述：非线性仅以特定方式进入。例如，如果我在方程中有形式为 $\sin(m\theta)$ 的项，那么我将无法产生分离 $m$ 和 $\theta$ 的仿射分解。幸运的是，这不会发生在我们的机械系统中[6]。同样，这种结构特别适用于我们写在这里的逆动力学。如果你要写前向动力学，乘以 $\mat{M}^{-1}$ 以求解 $\ddot{\q}$，那么你将再次破坏这种仿射结构。
+
+\begin{example}[DRAKE中的多体参数]
+很少有机器人仿真器能让你访问动力学的参数。在Drake中，我们在单独的数据结构中显式声明多体系统的所有参数以使它们可用，并且我们可以利用Drake的符号引擎来提取和操作相对于这些变量的方程。
+
+作为一个简单的例子，我从URDF加载了推车-摆杆系统模型，创建了MultibodyPlant的符号版本，并用感兴趣的符号量填充了Context。然后我可以评估（逆）动力学以获得我的方程。
+
+输出看起来像这样：
+\begin{verbatim}
+符号动力学：
+(0.10000000000000001 * v(0) - u(0) + (pow(v(1), 2) * mp * l * sin(q(1))) + 
+(vd(0) * mc) + (vd(0) * mp) - (vd(1) * mp * l * cos(q(1)))
+(0.10000000000000001 * v(1) - (vd(0) * mp * l * cos(q(1))) + 
+(vd(1) * mp * pow(l, 2)) + 9.8 * mp * l * sin(q(1))
+\end{verbatim}
+
+去比较这些与我们手工推导的推车-摆杆方程。
+
+Drake提供了一个方法DecomposeLumpedParameters，它将以该表达式为输入并分解为上述的仿射表达式。对于这个推车-摆杆示例，它提取了集总参数 $[m_c + m_p, m_p l, m_p l^2]$。
+\end{example}
+
+集总参数分解的存在揭示了，对于集总参数估计的方程误差，在力矩坐标中取误差，可以再次使用最小二乘求解。重要的是，因为我们已经将其简化为最小二乘问题，我们也可以理解它何时不起作用。再一次，并非所有集总参数都是可辨识的，所以我们通常需要第二步在可辨识集总参数上操作，或添加正则化项。
+
+\begin{example}[推车-摆杆的参数估计]
+从上面的URDF文件中提取了集总参数后，我们现在可以将其实现。我保持示例简单：我模拟了推车-摆杆几秒钟，在输入上运行简单的正弦波轨迹，然后构建了数据矩阵并执行了最小二乘拟合。
+
+输出看起来像这样：
+\begin{verbatim}
+估计的集总参数：
+(mc + mp). URDF: 11.0, 估计: 10.905425349337081
+(mp * l). URDF: 0.5, 估计: 0.5945797067753813
+(mp * pow(l, 2)). URDF: 0.25, 估计: 0.302915745122919
+\end{verbatim}
+注意，我们可以很容易地通过更多数据（或更仔细选择的数据）使拟合更准确。
+\end{example}
+
+我们应该只对估计（可辨识的）集总参数感到满意吗？真正的原始参数不正是我们追求的吗？数据矩阵的线性代数分解（假设我们将其应用于足够丰富的一组数据），实际上为我们揭示了关于我们系统动力学的某些基本东西。与其因为无法准确估计某些参数而感到失望，我们应该接受我们不需要为我们将要对我们的方程进行的任何动态推理（仿真、验证、控制设计等）估计这些参数。可辨识的集总参数正是我们需要的集总参数子集。
+
+\subsection{使用能量而非逆动力学进行辨识}
+
+除了利用线性代数的工具之外，对基本配方还有许多其他改进，可以利用我们对力学的理解。一个重要的例子是参数估计的"能量表述"[12]。
+
+我们已经观察到，在力矩空间（逆动力学）评估方程误差可能比在状态空间（前向动力学）评估更好，因为我们可以对逆动力学进行因式分解。但这个性质并不专属于逆动力学。系统的总能量（动能 + 势能）在集总参数中也是仿射的。我们可以使用关系
+\begin{equation}
+\dot{E}(\q, \dot{\q}, \ddot{\q}) = \dot{\q}^T (\mat{B}\u + \text{摩擦}, \ldots).
+\end{equation}
+
+为什么我们可能更喜欢在能量坐标而非力矩中工作？差异在详细的数值中显现出来。在力矩表述中，我们发现自己直接使用 $\ddot{\q}$。传统观点认为，关节传感器可以可靠地报告关节位置和速度，但关节加速度通常通过数值微分两次获得，往往噪声大得多。在某些情况下，对系统总能量应用有限差分在数值上可能比单独对每个关节更好$^\dagger$。文献[13]提供了对各种滤波表述的研究，导致文献[12]推荐能量表述往往数值上更优。这种区别在在线参数估计中可能更重要，其中滤波必须是因果的，相对于离线参数估计，可以使用非因果滤波。
+
+\subsection{具有线性函数逼近器的残差物理模型}
+
+"残差物理"这个术语最近变得相当流行（例如[14]），因为人们正在寻找将深度神经网络的建模能力与我们的最佳力学工具相结合的方法。但实际上这个想法相当古老，有一类自然的残差模型非常适合我们的最小二乘集总参数估计。具体来说，我们可以考虑形式为
+\begin{equation}
+\mat{M}(\q)\ddot{\q} + \mat{C}(\q, \dot{\q})\dot{\q} = \vectau_g(\q) + \alpha_r \vect{\Phi}(\q, \dot{\q}) + \mat{B}\u + \text{摩擦等},
+\end{equation}
+的模型，其中 $\alpha_r$ 是残差的额外参数，$\vect{\Phi}$ 是一组（固定的）非线性基函数。希望这些残差模型可以捕获我们原始参数化模型中未包含的任何动力学"松弛项"，但这些项是可预测的。非线性摩擦和气动阻力是常被引用的例子。
+
+与机械手方程一起使用的这些基函数 $\vect{\Phi}(\q, \dot{\q})$ 的常见选择包括径向基函数[15]或小波[16]。虽然允许基函数依赖于 $\ddot{\q}$ 或 $\u$ 对参数估计是可以的，但我们将它们限制在 $\q$ 和 $\dot{\q}$ 以保持机械手方程的其他良好性质（例如，控制仿射）。
+
+由于最小二乘估计的成熟，也可以使用最小二乘有效地确定有效描述系统动力学的基函数子集。例如，在文献[17]中，我们将最小二乘应用于广泛的物理启发基函数，以便为栖停的后失速空气动力学做出更好的ODE近似，并最终只保留了最能描述数据的少量基函数。如今，我们可以应用像LASSO这样的算法进行最小二乘回归，带有 $\ell_1$ 正则化，或者文献[18]使用了基于顺序阈值最小二乘的替代方法。
+
+\subsection{作为轨迹优化的实验设计}
+
+关于我们的参数估计算法恢复真实可辨识集总参数的任何声明的一个关键假设是数据集足够丰富；轨迹是"参数激励的"。基本上，我们需要假设轨迹产生了运动，以便数据矩阵 $\mat{W}$ 包含关于所有可辨识集总参数的信息。感谢我们的线性参数化，我们可以通过 $\mat{W}$ 上的数值线性代数来评估这一点。
+
+此外，如果我们有机会改变机器人在收集参数估计数据时执行的轨迹，那么我们可以设计轨迹，试图最大地激励参数，并产生数值条件良好的最小二乘问题。一个自然的选择是最小化数据矩阵 $\mat{W}$ 的条件数。矩阵的条件数是最大到最小奇异值的比率
+\begin{equation}
+\frac{\sigma_{\max}(\mat{W})}{\sigma_{\min}(\mat{W})}.
+\end{equation}
+条件数按定义总是大于一，值越低条件越好。数据矩阵的条件数是整个轨迹上数据的非线性函数，但它仍然可以在非线性轨迹优化中进行优化（[6]，\S\ 12.3.4）。
+
+\subsection{在线估计与自适应控制}
+
+自适应控制领域是一个庞大而丰富的文献；许多书都写在这个主题上（例如[19]）。请允许我在这里简要参考该文献。
+
+到目前为止，我主要将参数估计讨论为离线过程，但自适应控制的一个重要方法是随着控制器执行而在线估计参数。由于我们的估计目标在（集总）参数中可以是线性的，这通常相当于递归最小二乘估计。为了正确分析这样的系统，我们可以将系统视为具有增广状态空间 $\bar{\x} = [\x; \alpha]$，并联合研究状态和参数演化的闭环动力学。自适应控制对机器人操纵器的一些最强结果限于完全驱动的操纵器，但例如文献[20]给出了使用我们在这些笔记中开发的许多工具分析欠驱动系统自适应控制器的很好的例子。
+
+正如我所说，自适应控制是一个丰富的主题。然而，该领域最大的教训之一是，为了实现任务，可能不需要收敛到真实（集总）参数。自适应控制的许多经典结果对任务执行做出保证，但明确不要求/保证参数的收敛。
+
+\subsection{带接触的辨识}
+
+我们能否将这些相同的技术应用于例如与环境建立和断开接触的行走机器人？
+
+这肯定有一个立即可用的版本：如果我们知道接触雅可比并有接触力的测量，那么我们可以直接将这些项添加到机械手方程中，并继续使用集总参数的最小二乘估计，甚至包括摩擦参数。
+
+还可以研究不直接测量接触力的情况。例如，文献[21]研究了有和没有显式接触力测量时被动物体惯性参数可辨识性的极端情况。
+
+\section{（时域）线性动力学的辨识}
+
+如果多体参数估计构成了系统辨识已建立工作的第一个相关支柱，那么线性系统的辨识则构成了第二个。线性模型一直是系统辨识研究的主要关注点，自该领域建立以来一直如此，并且由于机器学习的新结果贡献了新的界限和收敛结果，特别是在有限样本情况下（例如[22, 23, 24, 25]），在过去几年中见证了人气的复苏。
+
+线性系统辨识文献的很大一部分（例如[26]）专注于在频域中辨识线性模型。确实，传递函数实现提供了重要的见解，并避免了一些我们将需要用状态空间实现解决的难题。然而，我将把本章的关注点集中在线性动力系统的时间域描述上；这里的一些教训更容易推广到非线性动力学（加上我们不幸的是还没有在这些笔记中为频域技术建立基础）。
+
+\subsection{从状态观测出发}
+
+让我们从简单的情况开始我们的处理：从直接（可能有噪声的）状态测量拟合线性模型。拟合离散时间模型
+\begin{equation}
+\x[n+1] = \mat{A}\x[n] + \mat{B}\u[n] + \vect{w}[n]
+\end{equation}
+到采样数据 $(\u_n, \x_n = \x[n] + \vect{v}[n])$，使用方程误差目标，只是另一个线性最小二乘问题。通常，我们形成一些数据矩阵并将最小二乘问题写为：
+\begin{equation}
+\mat{X}' \approx \begin{bmatrix} \mat{A} & \mat{B} \end{bmatrix} \begin{bmatrix} \mat{X} \\ \mat{U} \end{bmatrix}, \quad \text{其中}
+\end{equation}
+\begin{align}
+\mat{X} &= \begin{bmatrix} | & | & & | \\ \x_0 & \x_1 & \cdots & \x_{N-2} \\ | & | & & | \end{bmatrix}, \\
+\mat{X}' &= \begin{bmatrix} | & | & & | \\ \x_1 & \x_2 & \cdots & \x_{N-1} \\ | & | & & | \end{bmatrix}, \\
+\mat{U} &= \begin{bmatrix} | & | & & | \\ \u_0 & \u_1 & \cdots & \u_{N-2} \\ | & | & & | \end{bmatrix}.
+\end{align}
+
+凭借线性最小二乘的优点，这个估计器相对于不相关的过程和/或测量噪声 $\vect{w}[n]$ 和 $\vect{v}[n]$ 是无偏的。
+
+\begin{example}[用辨识模型平衡推车-摆杆]
+我提供了一个笔记本，演示了线性辨识的实际应用对于推车-摆杆系统可能是什么样子，分几个步骤。首先，我设计了一个LQR平衡控制器，但使用了推车-摆杆的错误参数（我改变了质量等）。这个LQR控制器足以防止推车-摆杆倒下，但它不能很好地收敛到直立状态。我想问的问题是，我能使用从这个实验生成的数据来识别固定点周围的更好的线性模型，并改进我的LQR控制器吗？
+
+有趣的是，简单的答案是"不能"。如果你只从运行此控制器收集的输入和状态数据中，你会看到我们上面表述的最小二乘问题是秩不足的。基于这些估计估计的 $\hat{\mat{A}}$ 和 $\hat{\mat{B}}$ 矩阵描述数据，但不揭示真实的线性化。如果你基于这些估计设计控制器，你会失望的！
+
+幸运的是，我们可以通过检查最小二乘解的秩来预见到这个问题。生成更多示例并不能解决这个问题。相反，为了生成更丰富的数据集，我在输入上添加了一个小的额外信号：$\u(t) = \pi_{\text{lqr}}(\x(t)) + 0.1\sin(t)$。这就有很大的不同。
+
+我希望你尝试代码。估计的基本算法简单得惊人，但要真正使其工作，有很多细节需要处理好。
+\end{example}
+
+\subsubsection*{基于模型的迭代学习控制（ILC）}
+
+\begin{example}[流体动力学推车-摆杆]
+基于模型的ILC我最喜欢的一个例子是一系列实验，我们探索了"流体动力学推车-摆杆"系统的动力学。把它想象成经典推车-摆杆系统和战斗机之间的交叉（也许更接近推车-摆杆）！
+
+这里我们用翼型（水翼）替换了摆杆，将整个系统侧翻，并将其放入水隧道。与其摆动并平衡摆杆对抗重力，任务是将其不稳定配置平衡对抗流体力。这些力是不稳定的流体-物体相互作用的结果；与经典推车-摆杆系统不同，这次我们没有一个易处理的参数化ODE模型。这是系统辨识和ILC的完美问题。
+
+\textit{图18.2 - 流体动力学推车-摆杆系统的卡通图。推车水平驱动，水翼围绕被动关节枢转，流体沿箭头方向流动。（整个系统是水平的，所以没有重力影响。）翼型的气动中心在翼型中间的某个地方；因为销钉关节在尾部，被动系统将"风向标"指向稳定的"向下"平衡（左）。平衡对应于稳定不稳定的"向上"平衡（右）。过渡期间（中心）的流体-物体动力学是不稳定的且非常非线性的。}
+
+在一系列实验中，首先，我们尝试使用用近似模型（使用平板理论）推导的LQR控制器来稳定系统。这个控制器表现不好，但刚好足以收集不稳定固定点附近的相关数据。然后我们拟合了一个线性模型，使用模型重新计算了LQR控制器，并获得了明显更好的性能。
+
+为了研究更激进的机动，我们考虑对推车的期望位置进行快速阶跃变化（就像战斗机快速改变高度一样）。只使用时不变LQR平衡控制器并移动设定点，我们自然地观察到非常慢的阶跃响应。在用于平衡的时不变线性模型上使用轨迹优化，我们可以做得更好。但通过迭代拟合该轨迹邻域中的时变线性模型并执行基于模型的iLQR，我们实现了相当好的性能。
+
+\textit{图18.3 - 使用三种不同控制器的阶跃响应比较：平衡LQR控制器（蓝色），使用从LTI模型进行轨迹优化获得的前馈项的LQR（红色），以及通过使用时变线性模型和iLQR进行ILC获得的控制器（绿色）。}
+
+这些实验非常美丽且视觉化。他们继续考虑了使用对流体实时感知来稳定对抗入射涡流干扰的效果。如果你有任何兴趣，我鼓励你查看John Robert的论文[27]和/或他的论文答辩视频。
+\end{example}
+
+\subsubsection*{使用主导特征模态压缩}
+
+对于高维状态或输入向量，可以使用奇异值分解（SVD）仅使用 $\mat{A}$ 的主导特征值（及相应特征向量）来解决这个最小二乘问题[28, 第7.2节]，使用所谓的"动态模态分解"（DMD）。有许多使用少量主导模态对数据产生出色拟合的经验成功案例（这在诸如流体动力学等问题中特别相关，其中状态向量 $\x$ 可能对应于整个流体流动的图像）。在DMD中，我们将线性动力学写为这些特征模态的坐标（这总是可以投影回完整坐标）。
+
+\subsubsection*{非线性基中的线性动力学}
+
+我们可以在这里考虑的一个潜在有用的泛化是辨识在一些（可能高维）基向量 $\vect{\phi}(\x)$ 定义的坐标中线性演化的动力学。特别是，我们可能考虑形式为
+\begin{equation}
+\dot{\vect{\phi}} = \frac{\partial \vect{\phi}}{\partial \x} \dot{\x} = \mat{A}\vect{\phi}(\x)
+\end{equation}
+的动力学。我们对这个特定形式有很多讨论，由于与我们将简要讨论的Koopman算子理论的联系。对于我们的目的，我们还需要一个控制输入，所以可能考虑像 $\dot{\vect{\phi}} = \mat{A}\vect{\phi}(\x) + \mat{B}\u$ 这样的形式。
+
+再次感谢最小二乘的成熟，使用这种方法可以列出许多可能的基函数，然后使用稀疏最小二乘和/或模态分解来有效地找到重要的子集。
+
+注意，上面描述的多体参数估计不是这样的，尽管它密切相关。机械手方程的最小二乘集总参数估计揭示了在状态变量中仍然是非线性的动力学。
+
+\subsection{从输入-输出数据出发（状态实现问题）}
+
+在更一般的形式中，我们希望估计形式为
+\begin{align}
+\x[n+1] &= \mat{A}\x[n] + \mat{B}\u[n] + \vect{w}[n], \\
+\y[n] &= \mat{C}\x[n] + \mat{D}\u[n] + \vect{v}[n].
+\end{align}
+的模型。
+
+再一次，我们将应用最小二乘估计，但将其与著名的"Ho-Kalman"算法（也称为"特征系统实现"（ERA）算法）[29]结合起来。我最喜欢的该算法介绍是文献[24]。
+
+首先，观察到
+\begin{align}
+\y[0] &= \mat{C}\x[0] + \mat{D}\u[0] + \vect{v}[0], \\
+\y[1] &= \mat{C}(\mat{A}\x[0] + \mat{B}\u[0] + \vect{w}[0]) + \mat{D}\u[1] + \vect{v}[1], \\
+\y[n] &= \mat{C}\mat{A}^n\x[0] + \mat{D}\u[n] + \vect{v}[n] + \sum_{k=0}^{n-1} \mat{C}\mat{A}^{n-k-1}(\mat{B}\u[k] + \vect{w}[k]).
+\end{align}
+
+为了辨识的目的，让我们将 $\y[n]$ 写为最近 $N+1$ 个输入的函数（对于 $k \geq N$）：
+\begin{align}
+\y[n] &= \begin{bmatrix} \mat{C}\mat{A}^{N-1}\mat{B} & \mat{C}\mat{A}^{N-2}\mat{B} & \cdots & \mat{C}\mat{B} & \mat{D} \end{bmatrix} \begin{bmatrix} \u[n-N] \\ \u[n-N+1] \\ \vdots \\ \u[n] \end{bmatrix} + \delta[n] \\
+&= \mat{G}[n]\bar{\u}[n] + \delta[n]
+\end{align}
+其中 $\delta[n]$ 捕捉来自初始条件、噪声和（滑动）窗口之前控制输入的剩余项。$\mat{G}[n] = [\mat{C}\mat{A}^{N-1}\mat{B} \; \mat{C}\mat{A}^{N-2}\mat{B} \; \cdots \; \mat{C}\mat{B} \; \mat{D}]$，且 $\bar{\u}[n]$ 表示从时间 $n-N$ 到 $n$ 连接的 $\u[n]$。重要的是，$\delta[n]$ 与 $\bar{\u}[n]$ 不相关：$\forall k > n$ 我们有 $\mathbb{E}[\u_k \delta_n] = 0$。这有时被称为Neyman正交性，它意味着我们可以使用简单的最小二乘来估计 $\mat{G}$
+\begin{equation}
+\hat{\mat{G}} = \arg\min_{\mat{G}} \sum_{n \geq N} \norm{\y_n - \mat{G}\bar{\u}_n}_2.
+\end{equation}
+文献[24]给出了估计误差范数随样本数量和噪声方差变化的界限。
+
+我们应该如何选择窗口大小 $N$？根据Neyman正交性，我们知道对于 $N \geq 0$ 的任何选择，我们的估计都是无偏的。但如果我们选择 $N$ 太小，那么项 $\delta[n]$ 将很大，导致我们估计中的潜在大方差。对于稳定系统，随着我们增加 $N$，$\delta$ 项会变小。在实践中，我们根据数据中的特征稳定时间选择 $N$（大致直到脉冲响应变得足够小）。
+
+如果你研究过线性系统，$\mat{G}$ 会看起来很熟悉；它正是这个（多输入，多输出）矩阵脉冲响应，也称为"马尔可夫参数"。事实上，估计 $\hat{\mat{G}}$ 甚至可能足以进行控制设计，因为它与基于干扰的部分可观系统反馈参数化密切相关[30, 31]。但Ho-Kalman算法可以用于从 $\hat{\mat{G}}$ 中提取好的估计 $\hat{\mat{A}}, \hat{\mat{B}}, \hat{\mat{C}}, \hat{\mat{D}}$，假设真实系统是可观测和可控的，阶数至少为 $n_x$，并且我们在下面形成的数据矩阵足够丰富[24]。
+
+重要的是要意识到，许多系统矩阵 $\mat{A}, \mat{B}, \mat{C}$ 可以描述相同的输入-输出数据。特别是，对于任何可逆矩阵（也称为相似变换）$\mat{T}$，系统矩阵 $\mat{A}, \mat{B}, \mat{C}$ 和 $\mat{A}', \mat{B}', \mat{C}'$，其中
+\begin{equation}
+\mat{A}' = \mat{T}^{-1}\mat{A}\mat{T}, \quad \mat{B}' = \mat{T}^{-1}\mat{B}, \quad \mat{C}' = \mat{C}\mat{T},
+\end{equation}
+描述相同的输入-输出行为。Ho-Kalman算法返回一个平衡实现。平衡实现是一种我们有效地应用了相似变换 $\mat{T}$ 的实现，它使可控性和可观测性格拉姆矩阵相等且对角[28, 第9章]，并按对输入/输出行为影响递减的顺序排列状态。这种排序与确定系统阶数和模型约简相关。
+
+注意 $\hat{\mat{D}}$ 是 $\hat{\mat{G}}$ 中的最后一个块，所以可以平凡地提取。Ho-Kalman算法告诉我们如何使用适当构造的数据矩阵上的SVD的另一个应用来提取 $\hat{\mat{A}}, \hat{\mat{B}}, \hat{\mat{C}}$（参见例如文献[24, \S5.1]，文献[32, \S10.5]，或文献[28, \S9.3]）。
+
+\begin{example}[从关键点进行推车-摆杆的Ho-Kalman辨识]
+让我们重复推车-摆杆示例。但这次，我们不再直接获得关节位置和速度的观测，而是考虑从相机渲染场景的辨识动力学问题，但让我们慎重地进行。
+
+标准相机的输出是RGB图像，由 $3 \times \text{宽度} \times \text{高度}$ 个实值组成。我们当然可以将这些列化为向量，并将其用作输出/观测 $\y(t)$。但我不推荐这样做。这个"像素空间"不是一个好的空间。例如，你可以很容易地找到一个帧中具有推车颜色的像素，但在推车位置增量变化后，现在（不连续地）取背景颜色。深度学习为我们提供了将原始RGB图像转换为更好的"特征空间"的绝佳新工具，这些工具将足够鲁棒以部署在真实系统上，但可以使我们的建模工作更容易处理。我的小组大量使用了"关键点网络"[33]和自监督"密集对应"[34, 35, 36]来将RGB输出转换为更易消费的形式。
+
+这些工具的存在使我们合理地假设我们有一些表示固定在推车和摆杆上的某些数量"关键点"的2D位置的观测。摆杆上任何关键点K的位置由推车-摆杆运动学给出：
+\begin{equation}
+^W\vect{p}_K = \begin{bmatrix} x \\ 0 \end{bmatrix} + \begin{bmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{bmatrix} {^P\vect{p}_K},
+\end{equation}
+其中 $x$ 是推车的位置，$\theta$ 是摆杆的角度。我使用了字母符号表示 ${^P\vect{p}_K}$ 是点A在摆杆坐标系 $P$ 中的笛卡尔位置，$^W\vect{p}_K$ 是同一个点在相机/世界坐标系 $W$ 中的位置。虽然将RGB输出线性化为推车-摆杆位置 $x$ 和 $\theta$ 的函数可能不合理，但通过小角度线性化这个方程来近似关键点位置是合理的。
+
+你会在示例中看到我们很好地恢复了脉冲响应。
+
+大问题：Ho-Kalman是否发现了我们熟悉和喜欢的推车-摆杆的4维状态向量？它发现了不同的东西吗？我们通常通过查看汉克尔数据矩阵的奇异值的大小来选择阶数。在这个示例中，在无噪声的情况下，你清楚地看到2个状态描述了大部分行为，我们在4或5之后有递减的回报：
+
+作为练习，尝试向生成数据的系统添加过程和/或测量噪声，看看它们如何影响这个结果。
+\end{example}
+
+\subsection{添加稳定性约束}
+
+细节即将推出。参见例如文献[37]。
+
+\subsection{自回归模型}
+
+另一类重要的线性模型直接从最近的输入和输出历史预测输出：
+\begin{equation}
+\y[n+1] = \mat{A}_0\y[n] + \mat{A}_1\y[n-1] + \ldots + \mat{A}_k\y[n-k] + \mat{B}_0\u[n] + \mat{B}_1\u[n-1] + \ldots + \mat{B}_k\u[n-k].
+\end{equation}
+
+这些是所谓的"具有外源输入的自回归（ARX）"模型。ARX模型的系数可以直接从输入-输出数据使用线性最小二乘拟合。
+
+虽然当然可以将这些模型视为状态空间模型，我们将有限历史 $\y$ 和 $\u$（除了 $\u[n]$）收集到我们的状态向量中。但这不一定是一个非常高效的表示；Ho-Kalman算法可能能够找到更小的状态表示。这对于可能需要非常长历史 $k$ 的部分可观系统尤其重要。
+
+\begin{example}[推车-摆杆关键点动力学的ARX模型]
+\end{example}
+
+\subsection{学习线性模型的统计分析}
+
+\section{有限（PO）MDP的辨识}
+
+还有一个我们可以很好理解的情况：当状态、动作和观测（以及时间）都是离散的。回想一下，在我们关于最优控制和动态规划的讨论的最开始，我们使用状态空间的离散化来给出值迭代算法的一个特别好的版本。一般来说，我们可以使用条件概率来写随机动力学：
+\begin{equation}
+\text{Pr}(s[n+1]|s[n], a[n]), \quad \text{Pr}(o[n]|s[n], a[n]),
+\end{equation}
+其中我（再次）使用 $s$ 表示离散状态，$a$ 表示离散动作，$o$ 表示离散观测。一切都是离散的，这些条件概率自然用矩阵/张量表示。我们将使用张量 $\mat{T}_{ijk} \equiv \text{Pr}(s[n+1]=s_i|s[n]=s_j, a[n]=a_k)$ 来表示转移矩阵，$\mat{O}_{ijk} \equiv \text{Pr}(o[n]=o_i|s[n]=s_j, a[n]=a_k)$ 来表示观测矩阵。
+
+\subsection{从状态观测出发}
+
+遵循与我们对线性动力系统讨论的类比，首先要理解的情况是当我们有权访问状态和行动轨迹：$s[\cdot], a[\cdot]$。这对应于辨识马尔可夫链或马尔可夫决策过程（MDP）。转移矩阵可以直接从转移统计中提取：
+\begin{equation}
+\mat{T}_{ijk} = \frac{\text{从 } s_j, a_k \text{ 转移到 } s_i \text{ 的次数}}{\text{从 } s_j, a_k \text{ 转移的总次数}}.
+\end{equation}
+
+毫不奇怪，为了使这个估计在渐近情况下收敛到真实转移概率，我们需要辨识（探索）动力学是遍历的（每个状态/行动对都被无限频繁访问）。
+
+对于大MDP，类似于我们为线性动力系统描述的模态分解，我们也可以考虑转移矩阵的因子表示。[即将推出...]
+
+\subsection{辨识隐马尔可夫模型（HMMs）}
+
+\section{神经网络模型}
+
+如果多体参数估计、线性系统辨识和有限状态系统是系统辨识的前三个支柱，那么（至少在当今）深度学习也许是最后一个主要支柱。我把它放在线性动力系统部分之后绝非巧合。神经网络是强大的工具，但思考起来可能更困难。谢天谢地，我们将看到线性动力系统的许多基本教训和见解仍然适用于此。特别是，我们可以遵循相同的进展：直接从状态观测学习动力学函数，从输入-输出数据学习状态空间模型（使用循环网络），以及使用具有输出历史的前馈网络学习输入-输出（自回归）模型。
+
+深度学习工具使我们能够相当可靠地调整神经网络以拟合我们的训练数据。主要挑战在于数据效率/泛化，以及实际设计基于这些具有如此复杂描述的模型的规划器/控制器。
+
+\subsection{生成训练数据}
+
+当拟合像神经网络这样的丰富非线性模型时出现的一个极其有趣的问题是如何生成训练数据的问题。你可能有一种一般的感觉，我们希望提供某种"覆盖"状态空间的数据；这对于欠驱动系统尤其具有挑战性，因为我们有动态约束限制我们的轨迹在状态空间中。
+
+对于多体参数估计，我们讨论了使用数据矩阵的条件数作为实验设计的显式目标。这是使用线性最小二乘优化进行回归的奢侈，它利用了我们对机械手方程关于模型结构的专业知识。不幸的是，在更一般的非线性最小二乘与通用函数逼近器的情况下，我们没有类似的概念。这种方法也适用于辨识线性动力系统。这里的挑战可能被认为不那么严重，因为对于线性模型，在噪声情况下，即使从脉冲响应生成的数据也足以进行辨识。
+
+这个主题最近在基于模型的强化学习背景下受到了相当多的关注（例如[38]）。一般来说，在理想情况下，我们希望用于系统辨识的训练数据与我们执行最优策略时遇到的数据分布相匹配。但在设计我们的控制器之前（在我们当前的讨论中，这需要我们有模型），我们无法知道这个分布。这是一个经典的"先有鸡还是先有蛋"的问题。在大多数情况下，它说明了交错系统辨识和控制设计的重要性，而不是更简单的一次执行辨识然后永远使用该模型的概念。
+
+\subsection{从状态观测出发}
+
+\subsection{从输入-输出数据出发的状态空间模型（循环网络）}
+
+\subsection{输入-输出（自回归）模型}
+
+你可能听说过一种叫做Transformer的神经网络模型。有大量在线资源可以学习Transformer。这些始于自然语言处理（NLP）社区，在那里它们迅速取代了循环神经网络模型，后者当时正在努力处理非常长的句子（轨迹）。Transformer通过切换回自回归风格的模型来解决这个问题，但它们使用注意力机制将先前观测的非常长的历史压缩为紧凑的表示。这就是现在使像chatGPT这样的大型语言模型能够例如撰写整篇文章，"记住"它早期使用的名称/概念，在文章后期正确使用它们。
+
+\subsection{基于粒子的模型}
+
+\subsection{以对象为中心的模型}
+
+\subsection{随机性建模}
+
+\subsection{神经网络模型的控制设计}
+
+\section{非线性系统辨识的替代方法}
+
+\section{混合系统的辨识}
+
+\section{任务相关模型}
+
+正如在引言中简要讨论的，系统辨识的标准目标是匹配动力系统的输入-输出行为。当然，如果我们能找到完美预测所有输出的模型，那么这个模型应该足以做出最优决策。但当我们由于有限数据和/或有限模型表示能力而无法做出完美预测时，不同输出预测上的相对成本就变得重要。当观测来自相机时，这感觉特别重要——在大多数情况下，准确预测场景中每个像素不是试图使用相机完成特定任务的机器人的正确目标。
+
+幸运的是，学习任务相关模型或"学习状态表示"的问题已经成为机器学习社区的宠儿。有大量聪明的人在思考这个问题，该领域在过去几年中取得了相当大的进展。在大量的论文中，我认为有一些非常核心的思想。
+
+什么是对控制有用的良好状态表示？两个定义性质是：1）它应该是可观测的，2）它应该足以做出最优决策。换句话说，如果 $z[n]$ 是动态控制器的状态（我们可以将其视为学习状态表示的观测器），那么我们希望给定此状态的最优策略采取与使用整个可用历史的最优策略相同的行动：
+\begin{equation}
+\pi^*(z[n]) \approx \bar{\pi}^*(\y[n], \y[n-1], \y[n-2], \ldots, \u[n-1], \u[n-2], \ldots).
+\end{equation}
+
+当然，信念状态，根据定义是预测未来观测的充分统计量，具有此性质。但更最小的表示也可能足够。因此，良好状态表示的第三个，稍微更脆弱的性质是，我们希望它对学习、表示和决策是易处理的。
+
+足以做出最优控制决策是一个困难的目标，因为它将表示学习/系统辨识问题与控制设计问题耦合在一起。如果我们不解决最优控制问题，我们怎么知道什么是最优行动？这就是模仿学习[35, 39]可能是宝贵工作的原因之一——通过提供"最优"策略的演示，它将表示学习带回到经典系统辨识，并允许我们专注于状态表示问题，而不同时解决控制设计。像文献[40]这样的其他作品尝试在学习期间甚至在学习的表示上使用规划器，并采取损失函数，要求使用当前状态从策略采取的行动与使用表示从规划器优化多步到未来采取的行动相匹配。
+
+一个密切相关的想法会要求表示足以预测最优值函数（而非最优行动）。当然，如果我们有一个模型和一个与该模型一致的值函数，那么这就足以做出最优决策。但应该注意，有些情况下预测最优成本-to-go实际上比预测最优行动更难。想象一个网格世界中的代理，可以遍历两条走廊中的一条，并学会左走廊总是比右走廊有更多的奖励。预测在左走廊移动时将获得的精确奖励量不需要选择最优行动。预测最优值也不会打破"先有鸡还是先有蛋"的问题（你怎么知道最优值直到你有最优策略？），但可能在表示或学习效率方面具有更微妙的优点。
+
+一个从根本上打破先有鸡还是先有蛋问题的提议由文献[41]给出，称为"近似信息状态"（AIS）。该工作的关键思想是，如果状态表示 $z[n]$ 是 1）足以预测一步奖励，以及 2）足以预测 $z[n+1]$，那么它就足以做出最优决策。这激发了他们对近似信息状态的概念，作为近似实现这两个目标的表示。他们提供了一个基于一步奖励和下一状态预测中最坏情况误差的次优结果策略的特定界限。在我的小组中，我们一直在研究这种方法，试图理解对我们能深入理解的两种情况的影响：有限（表格）马尔可夫决策过程[42]和线性高斯系统[43]。特别是，文献[42]给出了在POMDP的一类中解决AIS条件到最优的算法；它提供了证据表明，AIS度量下最优的表示不一定对再现最优行动是最优的，并且AIS对性能的界限可能非常宽松。
+
+近似信息状态本身与通过所谓的"互模拟度量"在MDP中进行"状态聚合"的先前工作密切相关。基本思想是，如果两个状态的未来结果是不可区分的，那么这些状态可以聚合为单个状态，从而减少状态空间。参见文献[44]以了解互模拟的原始工作，文献[45]以了解近似互模拟，文献[46]以了解对POMDP的扩展，以及文献[4]以了解使用神经网络的更现代版本。
+
+有趣的是，DeepMind关于MuZero的著名工作[47]学习了一个任务相关状态表示，使用了所有这些思想的组合：状态的损失函数结合了预测行动、值函数和一步奖励的损失。但我看到过一些在机器人领域复制其成功的困难项目。
+
+这个领域发展迅速；我将尝试随着结果出现更新本节，并很快给出一些具体示例。
+
+\section{练习}
+
+\begin{exercise}[不同目标函数的线性系统辨识]
+考虑一个形式为
+\begin{equation}
+\x[n+1] = \mat{A}\x[n] + \mat{B}\u[n]
+\end{equation}
+的离散时间线性系统，其中 $\x[n] \in \mathbb{R}^p$ 和 $\u[n] \in \mathbb{R}^q$ 是第 $n$ 步的状态和控制。系统矩阵 $\mat{A} \in \mathbb{R}^{p \times p}$ 和 $\mat{B} \in \mathbb{R}^{p \times q}$ 是模型的未知参数，你的任务是给定模拟轨迹识别参数。使用提供的轨迹仿真，实现以下问题的解。
+
+\begin{enumerate}
+\item[(a)] 通过求解识别模型参数
+\begin{equation}
+\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \norm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_2^2.
+\end{equation}
+
+\item[(b)] 通过求解识别模型参数
+\begin{equation}
+\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \norm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_\infty.
+\end{equation}
+
+\item[(c)] 通过求解识别模型参数
+\begin{equation}
+\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \norm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_1.
+\end{equation}
+\end{enumerate}
+\end{exercise}
+
+\begin{exercise}[栖停滑翔机的系统辨识]
+在这个练习中，我们将使用物理启发的基函数来拟合栖停滑翔机的非线性动力学。你需要实现最小二乘拟合，并找到最能描述滑翔机动力学的基函数集。花时间阅读笔记本并理解其中的代码，然后回答以下问题。书面问题也将在笔记本中列出，方便你查看。
+
+\begin{enumerate}
+\item[(a)] 完成笔记本中的编码部分。
+\item[(b)] 我们测试的所有基配置最多使用3个基函数来计算单个加速度。如果我们将用于计算单个加速度的基函数数量增加到4，最小二乘残差会下降。如果通过使用更多基函数可以生成更好的拟合，我们为什么要将自己限制在3个基函数？
+\end{enumerate}
+\end{exercise}
+
+\section*{参考文献}
+
+\begin{enumerate}
+\item Alexander Rakhlin and Karthik Sridharan, "Statistical Learning and Sequential Prediction", \textit{Online Draft}, September, 2014.
+
+\item Elad Hazan and others, "Introduction to online convex optimization", \textit{Foundations and Trends in Optimization}, vol. 2, no. 3-4, pp. 157--325, 2016.
+
+\item A. Rakhlin, "IDS.160 -- Mathematical Statistics: A Non-Asymptotic Approach", \textit{Online lecture notes}, Spring, 2022.
+
+\item Amy Zhang and Rowan McAllister and Roberto Calandra and Yarin Gal and Sergey Levine, "Learning invariant representations for reinforcement learning without reconstruction", arXiv preprint arXiv:2006.10742, 2020.
+
+\item Manuel Watter and Jost Springenberg and Joschka Boedecker and Martin Riedmiller, "Embed to Control: A Locally Linear Latent Dynamics Model for Control from Raw Images", \textit{Advances in Neural Information Processing Systems}, vol. 28, 2015.
+
+\item W Khalil and E Dombre, "Modeling, Identification and Control of Robots", \textit{Elsevier}, 2004.
+
+\item Christopher G Atkeson and Chae H An and John M Hollerbach, "Estimation of inertial parameters of manipulator loads and links", \textit{The International Journal of Robotics Research}, vol. 5, no. 3, pp. 101--119, 1986.
+
+\item Patrick M Wensing and Sangbae Kim and Jean-Jacques E Slotine, "Linear matrix inequalities for physically consistent inertial parameter identification: A statistical perspective on the mass distribution", \textit{IEEE Robotics and Automation Letters}, vol. 3, no. 1, pp. 60--67, 2017.
+
+\item M. Kaess and A. Ranganathan and F. Dellaert, "iSAM: Incremental Smoothing and Mapping", \textit{IEEE Transactions on Robotics}, vol. 24, no. 6, pp. 1365-1378, 2008.
+
+\item Taeyoon Lee and Patrick M Wensing and Frank C Park, "Geometric robot dynamic identification: A convex programming approach", \textit{IEEE Transactions on Robotics}, vol. 36, no. 2, pp. 348--365, 2019.
+
+\item Caleb Rucker and Patrick M Wensing, "Smooth parameterization of rigid-body inertia", \textit{IEEE Robotics and Automation Letters}, vol. 7, no. 2, pp. 2771--2778, 2022.
+
+\item Maxime Gautier, "Dynamic identification of robots with power model", \textit{Proceedings of the IEEE International Conference on Robotics and Automation}, vol. 3, pp. 1922--1927 vol.3, 1997.
+
+\item Maxime Gautier, "A comparison of filtered models for dynamic identification of robots", \textit{Proceedings of the 35th IEEE Conference on Decision and Control}, vol. 1, pp. 875--880, 1996.
+
+\item Andy Zeng and Shuran Song and Johnny Lee and Alberto Rodriguez and Thomas Funkhouser, "Tossingbot: Learning to throw arbitrary objects with residual physics", \textit{IEEE Transactions on Robotics}, vol. 36, no. 4, pp. 1307--1319, 2020.
+
+\item R. M. Sanner and J. E. Slotine, "Gaussian Networks for Direct Adaptive Control", \textit{1991 American Control Conference}, pp. 2153-2159, 1991.
+
+\item Robert M Sanner and Jean-Jacques E Slotine, "Structurally dynamic wavelet networks for adaptive control of robotic systems", \textit{International Journal of Control}, vol. 70, no. 3, pp. 405--421, 1998.
+
+\item Warren Hoburg and Russ Tedrake, "System Identification of Post Stall Aerodynamics for UAV Perching", \textit{Proceedings of the AIAA Infotech@Aerospace Conference}, April, 2009.
+
+\item Steven L Brunton and Joshua L Proctor and J Nathan Kutz, "Discovering governing equations from data by sparse identification of nonlinear dynamical systems", \textit{Proceedings of the national academy of sciences}, vol. 113, no. 15, pp. 3932--3937, 2016.
+
+\item Karl J. Åström and Björn Wittenmark, "Adaptive Control: Second Edition", \textit{Courier Corporation}, apr, 2013.
+
+\item Joseph Moore and Russ Tedrake, "Adaptive Control Design for Underactuated Systems Using Sums-of-Squares Optimization", \textit{Proceedings of the 2014 American Control Conference (ACC)}, June, 2014.
+
+\item Nima Fazeli and Roman Kolbert and Russ Tedrake and Alberto Rodriguez, "Parameter and contact force estimation of planar rigid-bodies undergoing frictional contact", \textit{International Journal of Robotics Research}, vol. 36, no. 13-14, pp. 1437-1454, 2017.
+
+\item Moritz Hardt and Tengyu Ma and Benjamin Recht, "Gradient descent learns linear dynamical systems", arXiv preprint arXiv:1609.05191, 2016.
+
+\item Elad Hazan and Holden Lee and Karan Singh and Cyril Zhang and Yi Zhang, "Spectral filtering for general linear dynamical systems", arXiv preprint arXiv:1802.03981, 2018.
+
+\item Samet Oymak and Necmiye Ozay, "Non-asymptotic identification of lti systems from a single trajectory", \textit{2019 American control conference (ACC)}, pp. 5655--5661, 2019.
+
+\item Max Simchowitz and Ross Boczar and Benjamin Recht, "Learning linear dynamical systems with semi-parametric least squares", \textit{Conference on Learning Theory}, pp. 2714--2802, 2019.
+
+\item L. Ljung, "System Identification: Theory for the User", \textit{Prentice Hall}, 1999.
+
+\item John W. Roberts, "Control of Underactuated Fluid-Body Systems with Real-Time Particle Image Velocimetry", PhD thesis, Massachusetts Institute of Technology, June, 2012.
+
+\item Steven L Brunton and J Nathan Kutz, "Data-driven science and engineering: Machine learning, dynamical systems, and control", \textit{Cambridge University Press}, 2019.
+
+\item BL Ho and Rudolf E Kálmán, "Effective construction of linear state-variable models from input/output functions", \textit{at-Automatisierungstechnik}, vol. 14, no. 1-12, pp. 545--548, 1966.
+
+\item Sadra Sadraddini and Russ Tedrake, "Robust Output Feedback Control with Guaranteed Constraint Satisfaction", \textit{In the Proceedings of 23rd ACM International Conference on Hybrid Systems: Computation and Control}, pp. 12, April, 2020.
+
+\item Max Simchowitz and Karan Singh and Elad Hazan, "Improper learning for non-stochastic control", \textit{Conference on Learning Theory}, pp. 3320--3436, 2020.
+
+\item Jer-Nan Juang and Minh Q. Phan, "Identification and Control of Mechanical Systems", \textit{Cambridge University Press}, aug, 2001.
+
+\item Lucas Manuelli* and Wei Gao* and Peter Florence and Russ Tedrake, "kPAM: KeyPoint Affordances for Category-Level Robotic Manipulation", arXiv e-prints, pp. arXiv:1903.06684, Mar, 2019.
+
+\item Peter R. Florence* and Lucas Manuelli* and Russ Tedrake, "Dense Object Nets: Learning Dense Visual Object Descriptors By and For Robotic Manipulation", \textit{Conference on Robot Learning (CoRL)}, October, 2018.
+
+\item Peter Florence and Lucas Manuelli and Russ Tedrake, "Self-Supervised Correspondence in Visuomotor Policy Learning", \textit{IEEE Robotics and Automation Letters}, vol. 5, no. 2, pp. 492-499, April, 2020.
+
+\item Lucas Manuelli and Yunzhu Li and Pete Florence and Russ Tedrake, "Keypoints into the Future: Self-Supervised Correspondence in Model-Based Reinforcement Learning", \textit{Conference on Robot Learning (CoRL)}, 2020.
+
+\item Jack Umenberger and Johan Wågberg and Ian R Manchester and Thomas B Schön, "Maximum likelihood identification of stable linear dynamical systems", \textit{Automatica}, vol. 96, pp. 280--292, 2018.
+
+\item Alekh Agarwal and Nan Jiang and Sham M. Kakade and Wen Sun, "Reinforcement Learning: Theory and Algorithms", \textit{Online Draft}, 2020.
+
+\item Pete Florence and Corey Lynch and Andy Zeng and Oscar A Ramirez and Ayzaan Wahid and Laura Downs and Adrian Wong and Johnny Lee and Igor Mordatch and Jonathan Tompson, "Implicit behavioral cloning", \textit{Conference on Robot Learning}, pp. 158--168, 2022.
+
+\item Aravind Srinivas and Allan Jabri and Pieter Abbeel and Sergey Levine and Chelsea Finn, "Universal planning networks: Learning generalizable representations for visuomotor control", \textit{International Conference on Machine Learning}, pp. 4732--4741, 2018.
+
+\item Jayakumar Subramanian and Aditya Mahajan, "Approximate information state for partially observed systems", \textit{2019 IEEE 58th Conference on Decision and Control (CDC)}, pp. 1629--1636, 2019.
+
+\item Lujie Yang and Kaiqing Zhang and Alexandre Amice and Yunzhu Li and Russ Tedrake, "Discrete Approximate Information States in Partially Observable Environments", \textit{Proceedings of the 2022 American Control Conference (ACC)}, 2022.
+
+\item Yi Tian and Kaiqing Zhang and Russ Tedrake and Suvrit Sra, "Can Direct Latent Model Learning Solve Linear Quadratic Gaussian Control?", arXiv preprint arXiv:2212.14511, 2022.
+
+\item Robert Givan and Thomas Dean and Matthew Greig, "Equivalence notions and model minimization in Markov decision processes", \textit{Artificial Intelligence}, vol. 147, no. 1-2, pp. 163--223, 2003.
+
+\item Norm Ferns and Prakash Panangaden and Doina Precup, "Metrics for Finite Markov Decision Processes.", \textit{UAI}, vol. 4, pp. 162--169, 2004.
+
+\item Pablo Samuel Castro and Prakash Panangaden and Doina Precup, "Equivalence Relations in Fully and Partially Observable Markov Decision Processes.", \textit{IJCAI}, vol. 9, pp. 1653--1658, 2009.
+
+\item Julian Schrittwieser and Ioannis Antonoglou and Thomas Hubert and Karen Simonyan and Laurent Sifre and Simon Schmitt and Arthur Guez and Edward Lockhart and Demis Hassabis and Thore Graepel and others, "Mastering Atari, Go, chess and shogi by planning with a learned model", \textit{Nature}, vol. 588, no. 7839, pp. 604--609, 2020.
+\end{enumerate}
+

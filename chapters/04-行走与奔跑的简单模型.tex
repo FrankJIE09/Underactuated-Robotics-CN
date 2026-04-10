@@ -1,0 +1,433 @@
+
+
+实际的腿式运动是机器人学中最基本的问题之一；我们在过去几年中看到了惊人的进展，但仍有一些重大问题未解决。最近的大部分进展归功于硬件的改进——腿式机器人必须携带所有传感器、执行器和电源，传统上这意味着动力不足的电机充当远非理想的力/扭矩源——波士顿动力等公司在这方面取得了令人难以置信的进展。然而，在这些系统上实施的控制策略仍然比你想象的更加启发式。它们还需要比人类运动控制系统高得多的带宽和更低的延迟，而且在挑战性环境中的表现仍然更差。
+
+行走机器人的控制绝对是欠驱动的：假设我们无法拉动地面（并且排除任何空气动力学效应！），那么无论我的执行器多么强大，我们都无法将机器人质心加速到比重力更快的速度向地面移动。但除了我们迄今为止研究的欠驱动系统之外，行走机器人的控制还面临着一个额外的复杂性：通过接触进行控制。我们只能且仅当两个物体接触时才能获得非零接触力这一事实，给问题引入了一个根本性的离散/组合元素$^{†}$。
+
+\rule{0.9\textwidth}{0.4pt}
+\small{$^{†}$ 我与一些人就此进行过有趣的争论，因为编写平滑不连续性的接触模型和/或建模具有可忽略碰撞事件的系统是可能的。但是用刚性但平滑的过渡替换向量场中的不连续性并不能消除需要决定机器人是否应该或不应该接触地面的需要。}
+
+\normalsize接触对于机器人学的许多方面都是至关重要的（操作是我另一个最喜欢的例子）；看到如此多的机器人一生都在避免以任何代价接触是令人遗憾的。控制接触意味着你的机器人有能力对环境进行物理工作；这难道不是机器人学的意义所在吗？
+
+我喜欢从行走机器人开始讨论接触有几个重要原因。正如你将在本章中看到的，有许多优雅的"简单模型"可以捕捉问题的本质且复杂度最小。但还有另一个更微妙的原因：我想继续使用稳定性的语言。在这一点上，我们已经看到了有限时域和无限时域的问题表述——当我们能够描述系统在时间趋于无穷大时的行为时，几乎总是比有限时间分析更简洁（因为时间消失了）。行走提供了一种非常清晰的方式来使用稳定性的语言研究有时接触但有时不接触的系统的行为，在极限情况下；我们只需要将我们的概念从固定点的稳定性扩展到（周期性的）周期的稳定性。
+
+\section{极限环}
+
+极限环是动态系统的极限集的一个周期轨道；它们可以是稳定的（邻近轨迹在时间趋于无穷大时的极限集）或不稳定的（邻近轨迹在时间趋于负无穷大时的极限集）。极限环行为的最简单模型之一是范德波尔振荡器。让我们先研究一下它...
+
+\begin{example}[范德波尔振荡器]
+范德波尔振荡器由单变量二阶微分方程描述：
+\begin{equation}
+\ddot{q} + \mu(q^2 - 1)\dot{q} + q = 0, \quad \mu > 0
+\end{equation}
+
+可以将这个系统看作几乎是一个简单的弹簧-质量-阻尼系统，只是它具有非线性阻尼。特别是，当$|q| > 1$时，速度项耗散能量，而当$|q| < 1$时，它增加能量。因此，系统从几乎任何初始条件都会收敛到稳定振荡并不令人惊讶（例外是状态$q = 0, \dot{q} = 0$）。这可以在相图中很好地看到。
+
+然而，如果我们在时域中检查系统轨迹（见上图的右侧面板），那么我们就可以看到，对于任何$x^*(t)$，我们传统的轨迹稳定性概念$\lim_{t \to \infty} |x(t) - x^*(t)| = 0$在这里都不满足。虽然相图清楚地揭示了所有轨迹都收敛到同一轨道，但时域图显示这些轨迹不一定在时间上同步。
+\end{example}
+
+这个例子表明，轨迹的稳定性（在时间上）不是我们想要的定义。相反，我们将使用以下条件来定义轨道的稳定性$x^*(t)$：
+\begin{equation}
+\min_{\tau} ||x(t) - x^*(\tau)||.
+\end{equation}
+
+这里我们感兴趣的是我们的轨迹与轨道上最近点之间的距离。根据这个距离随时间的演变方式，我们可以定义轨道稳定性：对于每个小的$\epsilon > 0$，我们可以找到一个$\delta > 0$，使得$\min_{\tau} ||x(t_0) - x^*(\tau)|| < \delta$意味着$\forall t, \min_{\tau} ||x(t) - x^*(\tau)|| < \epsilon$)。渐近轨道稳定性、指数轨道稳定性、有限时间轨道稳定性的定义自然地随之而来，不稳定轨道的定义也是如此。在极限环的情况下，这个$x^*(t)$是一个周期解，满足$x^*(t + t_{period}) = x^*(t)$。
+
+当我们开始扩展稳定性概念时，让我快速与Lyapunov分析章节中关于稳定性的讨论建立一些联系。有趣的是，如果我们能在状态空间中找到一个不包含任何固定点的不变集，那么这个集必须包含一个闭合轨道（这就是庞加莱-本迪克松定理）\cite{strogatz1994}。同样有趣的是，梯度势场（以及满足$\dot{V}(x) \prec 0$的Lyapunov函数）不能有闭合轨道\cite{strogatz1994}，因此我们也需要稍微修改我们迄今为止介绍的Lyapunov分析来处理极限环。我们将在即将到来的章节中详细讨论这个问题。
+
+\subsection{庞加莱映射}
+
+分析极限环稳定性的第一个工具，也是本章示例中对我们非常有用的工具，是庞加莱方法。让我们考虑一个动态系统，$\dot{x} = f(x)$，其中$x \in \mathbb{R}^n$。定义一个$n-1$维的截面$S$。我们还将要求$S$与流横截（即，所有从$S$开始的轨迹都穿过$S$，而不是平行于它）。庞加莱映射（或返回映射）是从$S$到自身的映射：
+\begin{equation}
+x_p[n+1] = P(x_p[n]),
+\end{equation}
+其中$x_p[n]$是系统在第$n$次穿过截面时的状态。注意，我们将使用符号$x_p$来区分离散时间系统的状态与连续时间系统的状态；它们通过$x_p[n] = x(t_c[n])$相关联，其中$t_c[n]$是第$n$次穿过$S$的时间。
+
+对于本章的目的，允许庞加莱映射也包括原始连续时间系统的固定点，并将返回时间定义为零，这对我们来说是有用的。这些点不满足横截条件，在数值上需要小心处理，但它们不会损害我们的分析。
+
+\begin{example}[范德波尔振荡器的返回映射]
+由于这个系统的状态空间是二维的，系统的返回映射必须是一维的。例如，我们可以取$S$为$q = 0, \dot{q} \geq 0$的线段。很容易看出所有从$S$开始的轨迹都横截于它。
+
+一维映射，如一维流，适用于图形分析。
+
+如果我们能够证明对于所有$x_p \in S$，$P(x_p)$存在（所有离开$S$的轨迹最终都会返回$S$），那么就会发生一些非凡的事情：我们可以将原始坐标中极限环的稳定性分析简化为离散映射上固定点的稳定性分析。如果$x_p^*$是映射$P$的稳定（或不稳定）固定点，那么存在一个通过$x_p^*$的唯一周期轨道$x^*(t)$，它是一个（稳定或不稳定）极限环。如果我们能够限制轨迹离开$S$返回所需的时间上限，那么还可以推断渐近轨道甚至指数轨道稳定性。
+\end{example}
+
+在实践中，通常很难找到解析形式的$P$，但可以通过数值方法合理地采样。一旦获得$P$的固定点（通过求解$x_p^* = P(x_p^*)$），我们就可以通过特征值分析推断局部极限环稳定性。如果这种特征分析是在原始坐标中进行的（而不是在$S$的$n-1$维坐标中），那么总会有至少一个零特征值——对应于沿极限环的扰动，这种扰动不会改变首次返回的状态。如果所有剩余的特征值$\lambda_i$的模都小于1，$|\lambda_i| < 1$，则认为极限环是局部指数稳定的。
+
+有时可以通过检查$P$来推断返回映射的更全局稳定性性质。我们将在后面的章节中研究计算方法。\cite{koditschek1991}描述了已知的一些单峰映射的较少计算性的稳定性性质，这对本章研究的简单系统很有用。
+
+理解一维迭代映射动力学的一种特别图形化的方法是"阶梯法"：绘制庞加莱映射——$x_p[n]$对$x_p[n+1]$的图——以及斜率为1的直线。为了"迭代"映射，以初始条件$(x_p[k], x_p[k])$为起点在图上垂直移动到点$(x_p[k], x_p[k+1] = f(x_p[k]))$。然后水平移动到下一个点$(x_p[k+1], x_p[k+1])$并重复。
+
+我们可以快速识别返回映射与该直线相交的点为固定点。如果返回映射在固定点处的斜率绝对值小于1（$|\lambda| < 1$），我们可以推断局部指数稳定性。上图说明了范德波尔极限环的稳定性；它也说明了原点处固定点的（单侧）不稳定性。
+
+\section{行走的简单模型}
+
+腿部机器人动力学的大部分基础工作最初是在研究被动动态行走器（通常称为"被动行走器"）的背景下完成的。我们已经在第一章中看到了我最喜欢的被动行走器示例，但这里它又出现了：
+
+这个惊人的机器人没有电机也没有控制器...它沿着一个小斜坡向下走，完全由重力驱动。我们可以通过一系列步骤来建立对这个机器人的理解。正如我们将看到的，值得注意的是，即使系统是被动的，你在视频中看到的周期性步态实际上是一个稳定的极限环！
+
+在第一个被动行走器之前很久，最早的行走模型之一是由McMahon\cite{mcmahon1980}提出的，他认为人类主要使用弹道（被动）步态。他观察到"支撑腿"的肌肉活动（通过EMG记录）相对较高，但"摆动腿"的肌肉活动非常低，除了在摆动开始和结束时。他提出了一个"弹道行走器"模型——矢状面中的三连杆摆，一个连杆从脚踝到臀部代表伸直的"支撑腿"，第二个连杆从臀部向下到"摆动腿"膝盖，最后一个连杆从膝盖向下到摆动脚——并认为这个模型可以大量再现步态的运动学。这种"拱形行走"的模型今天被认为过于简化，因为我们现在更好地理解了行走过程中支撑腿顺应性的作用。他的模型也仅限于步态的连续部分，而不是实际迈步的动力学。但这只是一个开始。近十年后，McGeer\cite{mcgeer1990}跟进了一系列类似灵感的行走机器，他称之为"被动动态行走器"。
+
+\subsection{无轮辋车轮}
+
+也许最简单的腿式机器人模型，由McGeer\cite{mcgeer1990}作为被动动态行走的概念框架引入，是无轮辋车轮。该系统具有刚性腿，仅在臀部有一个质点，如上图所示。为了进一步简化分析，我们做出以下建模假设：
+\begin{itemize}
+\item 与地面的碰撞是非弹性和脉冲式的（只有围绕碰撞点的角动量守恒）。
+\item 支撑脚充当销关节且不会滑动。
+\item 支撑转移在接触瞬间完成（没有双支撑阶段）。
+\item $0 \leq \gamma < \frac{\pi}{2}$，$0 < \alpha < \frac{\pi}{2}$，$l > 0$。
+\end{itemize}
+
+注意，这里使用的坐标系与简单摆略有不同（$\theta = 0$在顶部，$\theta$的符号已改变）。
+
+对无轮辋车轮最全面的分析是由\cite{coleman1998}完成的。
+
+\subsubsection{支撑动力学}
+
+当一条腿在地面上时，系统的动力学由下式给出：
+\begin{equation}
+\ddot{\theta} = \frac{g}{l}\sin(\theta).
+\end{equation}
+
+如果我们假设系统在支撑转移后的配置中启动（$\theta(0^+) = \gamma - \alpha$），那么当系统具有初始速度$\dot{\theta}(0^+) > \omega_1$时发生正向行走，其中
+\begin{equation}
+\omega_1 = \sqrt{\frac{2g}{l}[1 - \cos(\gamma - \alpha)]}.
+\end{equation}
+
+$\omega_1$是系统具有足够动能以越过支撑腿并迈出一步的阈值。对于$\gamma = \alpha$，这个阈值为零，对于$\gamma > \alpha$不存在（因为当$\gamma > \alpha$时，质量总是在支撑脚前面，稳定的固定点消失）。当$\theta(t) = \gamma + \alpha$时，下一个脚接触地面，此时势能转化为动能产生的速度为
+\begin{equation}
+\dot{\theta}(t^-) = \sqrt{\dot{\theta}^2(0^+) + \frac{4g}{l}\sin\alpha\sin\gamma}.
+\end{equation}
+
+$t^-$表示碰撞前的时间。
+
+\subsubsection{脚部碰撞}
+
+碰撞点周围在下一个脚与地面碰撞前的时间$t$的角动量为
+\begin{equation}
+L(t^-) = -ml^2\dot{\theta}(t^-)\cos(2\alpha).
+\end{equation}
+
+碰撞后立即在同一点的角动量为
+\begin{equation}
+L(t^+) = -ml^2\dot{\theta}(t^+).
+\end{equation}
+
+假设角动量守恒，这次碰撞导致速度的瞬时损失：
+\begin{equation}
+\dot{\theta}(t^+) = \dot{\theta}(t^-)\cos(2\alpha).
+\end{equation}
+
+\subsubsection{正向仿真}
+
+给定支撑动力学、碰撞检测逻辑（$\theta = \gamma \pm \alpha$）和碰撞更新，我们可以数值模拟这个简单的模型。这样做会发现一些非凡的事情...车轮开始滚动，然后发生以下两种情况之一：它要么耗尽能量并静止不动，要么迅速落入稳定的周期解。收敛到这种稳定的周期解似乎发生在巨大范围的初始条件下。
+
+\begin{example}[无轮辋车轮的数值仿真]
+我已经设置了笔记本，让你可以轻松尝试一些有趣的初始条件。甚至做了一个交互式小部件，让你在改变这些初始条件时观看仿真相图。试试看！
+
+无轮辋车轮模型实际上使用了许多DRAKE的更细微特性，以便准确地仿真混合系统（本章的许多示例也是如此）。它实际上注册了系统的碰撞事件——仿真器使用零点穿越检测来确保获得精确的碰撞时间/状态，然后应用重置映射。
+\end{example}
+
+无轮辋车轮的一个奇妙之处在于，其动力学正是我们一直思考的无阻尼简单摆。所以你会认出系统的相图——它们围绕着简单摆的不稳定固定点。
+
+\subsubsection{庞加莱映射}
+
+我们现在可以将每个支撑阶段开始时的角速度推导为前一个支撑阶段角速度的函数。首先，我们将处理$\gamma \leq \alpha$和$\dot{\theta}^+_n > \omega_1$的情况。"步到步返回映射"，考虑单次碰撞造成的损失，得到的映射为：
+\begin{equation}
+\dot{\theta}^+_{n+1} = \cos(2\alpha)\sqrt{(\dot{\theta}^+_n)^2 + \frac{4g}{l}\sin\alpha\sin\gamma}.
+\end{equation}
+
+其中$\dot{\theta}^+$表示碰撞发生后的速度。
+
+对剩余情况使用相同的分析，我们可以完成返回映射。向相反方向迈步的阈值为
+\begin{equation}
+\omega_2 = -\sqrt{\frac{2g}{l}[1 - \cos(\alpha + \gamma)]}.
+\end{equation}
+
+对于$\omega_2 < \dot{\theta}^+_n < \omega_1$，我们有
+\begin{equation}
+\dot{\theta}^+_{n+1} = -\dot{\theta}^+_n\cos(2\alpha).
+\end{equation}
+
+最后，对于$\dot{\theta}^+_n < \omega_2$，我们有
+\begin{equation}
+\dot{\theta}^+_{n+1} = -\cos(2\alpha)\sqrt{(\dot{\theta}^+_n)^2 - \frac{4g}{l}\sin\alpha\sin\gamma}.
+\end{equation}
+
+总之，对于（$\gamma \leq \alpha$）我们有：
+\begin{equation}
+\dot{\theta}^+_{n+1} = \begin{cases}
+\cos(2\alpha)\sqrt{(\dot{\theta}^+_n)^2 + \frac{4g}{l}\sin\alpha\sin\gamma}, & \omega_1 < \dot{\theta}^+_n \\[8pt]
+-\dot{\theta}^+_n\cos(2\alpha), & \omega_2 < \dot{\theta}^+_n < \omega_1 \\[8pt]
+-\cos(2\alpha)\sqrt{(\dot{\theta}^+_n)^2 - \frac{4g}{l}\sin\alpha\sin\gamma}, & \dot{\theta}^+_n < \omega_2
+\end{cases}
+\end{equation}
+
+注意，返回映射对于$\dot{\theta}_n = \{\omega_1, \omega_2\}$是未定义的，因为从这些配置出发，车轮将到达$\theta = 0$和$\dot{\theta} = 0$的（不稳定）平衡点，因此永远不会返回映射。
+
+当$\gamma > \alpha$时，这个返回映射平滑地过渡到：
+\begin{equation}
+\dot{\theta}^+_{n+1} = \begin{cases}
+\cos(2\alpha)\sqrt{(\dot{\theta}^+_n)^2 + \frac{4g}{l}\sin\alpha\sin\gamma}, & 0 \leq \dot{\theta}^+_n \\[8pt]
+-\dot{\theta}^+_n\cos(2\alpha), & \omega_2 < \dot{\theta}^+_n < 0 \\[8pt]
+-\cos(2\alpha)\sqrt{(\dot{\theta}^+_n)^2 - \frac{4g}{l}\sin\alpha\sin\gamma}, & \dot{\theta}^+_n \leq \omega_2
+\end{cases}
+\end{equation}
+
+注意，以前在$\{\omega_1, \omega_2\}$未定义的点现在具有良好定义的过渡，其中$\omega_1 = 0$，因为车轮在单条腿上静态平衡在运动学上是不可能的。
+
+\subsubsection{固定点与稳定性}
+
+对于固定点，我们要求$\dot{\theta}^+_{n+1} = \dot{\theta}^+_n = \omega^*$。根据参数，我们的系统有两个可能的固定点：
+\begin{equation}
+\omega^*_{stand} = 0, \quad \omega^*_{roll} = \cot(2\alpha)\sqrt{\frac{4g}{l}\sin\alpha\sin\gamma}.
+\end{equation}
+
+上图绘制的极限环说明了在滚动固定点附近的状态空间轨迹。当$\gamma < \alpha$时，$\omega^*_{stand}$始终是一个固定点。当$\omega^*_{roll} > \omega_1$时，$\omega^*_{roll}$是一个固定点。从$\gamma$的角度查看这些分岔是有趣的。对于小的$\gamma$，$\omega_{stand}$是唯一的固定点，因为与地面碰撞损失的能量没有由重力补偿。随着我们增加$\gamma$，我们获得了一个稳定的滚动解，其中与地面碰撞恰好平衡了重力势能到动能的转换。随着我们进一步增加$\gamma$到$\gamma > \alpha$，质心位于支撑多边形内部变得不可能，使得站立成为不稳定配置。
+
+\subsubsection{静止的稳定性}
+
+我在本章开头提出了行走系统稳定性的自然概念是周期稳定性，我将坚持这一点。但我们也可以检查具有接触力学的系统的固定点（原始坐标的；这次不用庞加莱映射）的稳定性。对于腿式机器人，固定点意味着静止不动。这实际上在我们的混合模型中可能有点微妙：在无轮辋车轮中，静止是极限情况，我们有无限频繁的碰撞。
+
+\subsection{指南针步态}
+
+无轮辋车轮只模拟支撑腿的动力学，只是假设在碰撞时总会有一个摆动腿就位。为了消除这个假设，我们去掉了除两个辐条以外的所有辐条，并在臀部放置一个销关节。为了模拟摆动的动力学，我们在每条腿上添加了质点。我假设我们在臀部有一个扭矩执行器——结果产生与Acrobot等效的摆动动力学（尽管在不同的坐标系中）——但让我们先检查系统的被动动力学（$u = 0$）。
+
+除了用于无轮辋车轮的建模假设外，我们还假设摆动腿缩回以清除地面而不干扰该腿质量的位置。这个被称为指南针步态的模型在文献中使用数值方法\cite{goswami1996,spong2003}进行了深入研究，但相对较少的解析结论。
+
+该机器人的状态可以用4个变量描述：$\theta_{st}$、$\theta_{sw}$、$\dot{\theta}_{st}$和$\dot{\theta}_{sw}$。缩写$st$代表支撑腿，$sw$代表摆动腿。使用$q = [\theta_{st}, \theta_{sw}]^T$和$u = \tau$，我们可以将动力学写为
+\begin{equation}
+M(q)\ddot{q} + C(q, \dot{q})\dot{q} = \tau_g(q) + Bu,
+\end{equation}
+
+其中
+\begin{equation}
+M = \begin{bmatrix} (m_h + m)l^2 + ma^2 & -mlb\cos(\theta_{st} - \theta_{sw}) \\ -mlb\cos(\theta_{st} - \theta_{sw}) & mb^2 \end{bmatrix},
+\end{equation}
+
+\begin{equation}
+C = \begin{bmatrix} 0 & -mlb\sin(\theta_{st} - \theta_{sw})\dot{\theta}_{sw} \\ mlb\sin(\theta_{st} - \theta_{sw})\dot{\theta}_{st} & 0 \end{bmatrix},
+\end{equation}
+
+\begin{equation}
+\tau_g(q) = \begin{bmatrix} (m_h l + ma + ml)g\sin(\theta_{st}) \\ -mbg\sin(\theta_{sw}) \end{bmatrix}, \quad B = \begin{bmatrix} -1 \\ 1 \end{bmatrix},
+\end{equation}
+
+且$l = a + b$。
+
+脚部碰撞是由脚的脉冲力引起的速度瞬时变化，使脚静止。速度的更新可以使用附录中推导的脉冲碰撞推导来计算。为了使用它，我们进行以下步骤：
+\begin{itemize}
+\item 通过在前冲击支撑脚趾处添加一个自由$(x,y)$关节，向系统添加一个"浮动基"，$q_{fb} = [x, y, \theta_{st}, \theta_{sw}]^T$。
+\item 计算这个新系统的质量矩阵，称之为$M_{fb}$。
+\item 将（前冲击）摆动脚趾的位置写为函数$\phi(q_{fb})$。定义此函数的雅可比矩阵：$J = \frac{\partial \phi}{\partial q_{fb}}$。
+\item 确保$\dot{\phi} = 0$的碰撞后速度由下式给出
+\begin{equation}
+\dot{q}^+ = [I - M_{fb}^{-1}J^T[JM_{fb}^{-1}J^T]^{-1}J]\dot{q}^-,
+\end{equation}
+注意$\dot{x}^- = \dot{y}^- = 0$，并且你只需要读出$\dot{q}^+$的最后两个元素。后冲击支撑脚的速度按定义将为零，新前冲击支撑脚的速度可以从最小坐标完全确定。
+\item 切换支撑腿和摆动腿的位置和速度。
+\end{itemize}
+
+\begin{example}[指南针步态的数值仿真]
+你可以使用以下代码仿真被动指南针步态：
+
+试着玩弄初始条件。你会发现这个系统比无轮辋车轮对初始条件敏感得多。实际上，需要一些工作才能找到使它稳定行走的初始条件。
+\end{example}
+
+这些方程的数值积分揭示了一个稳定的极限环，绘制如下。注意，当左腿在支撑（图的顶部）时，轨迹与无轮辋车轮熟悉的摆动力学非常相似。但这一次，当腿冲击时，它需要作为一个摆动腿走一个很长的弧线，然后才返回支撑。冲击也清晰可见为速度的间断变化（减少）。这个极限环对系统参数的依赖性在\cite{goswami1996}中得到了广泛研究。
+
+稳定极限环的吸引盆是围绕稳态轨迹的狭窄状态带。虽然这个模型的简单性使其对概念探索很有吸引力，但这种缺乏稳定性使得在物理设备上实现变得困难。
+
+\subsection{膝盖行走器}
+
+为了实现更像人类的步态，以及在崎岖地形上获得更好的脚部间隙和行走能力，我们想要模拟一个包含膝盖的行走器\cite{hsu2007}。如果我们使用单条连杆作为支撑腿，数学建模会更简单，但我们将继续使用两条连杆作为每条腿（每条腿都有一个质点），因为这个机器人实际上可以建造！
+
+在每一步开始时，系统被建模为一个三连杆摆，就像弹道行走器\cite{mcmahon1980,mochon1980}。支撑腿在前面，它是一个摆的第一条连杆，有两个质点。摆动腿有两条连杆，它们之间的关节在膝盖冲击前是无约束的。给定适当的质量分布和初始条件，摆动腿弯曲膝盖并向前摆动。当摆动腿伸直（下部和上部连杆对齐）时，发生膝盖冲击。膝盖冲击被建模为离散的非弹性碰撞，守恒角动量并瞬时改变速度。
+
+这次碰撞后，膝盖被锁定，我们切换到具有不同质量分布的指南针步态模型。换句话说，系统变成一个双连杆摆。再次，脚跟冲击被建模为非弹性碰撞。冲击后，腿瞬间切换。脚跟冲击后，我们切换回弹道行走器的三连杆摆动力学。这描述了膝盖行走器的完整步态周期。
+
+通过在两个离散碰撞事件之间切换三连杆和双连杆摆的动力学，我们表征了一个完整的点足膝盖行走器行走周期。在找到质量和连杆长度的适当参数后，找到了一个稳定的步态。与指南针步态的极限环一样，有一个摆动阶段（顶部）和一个支撑阶段（底部）。除了两次脚跟冲击外，图中还标记了膝盖冲击引起的两次瞬时速度变化。这个极限环顺时针遍历。
+
+\subsection{弯曲脚}
+
+通过添加弯曲脚可以大大改善膝盖行走极限环的吸引区域...
+
+在\cite{collins2005}中，我们研究了向这些被动动态行走器添加少量能量以允许它们在平坦地形上行走的好处——有时非常高效！你可以在这里找到康奈尔双足机器人的视频，这里找到代尔夫特理工大学双足机器人的视频，这里找到MIT学习双足机器人（又名"幼儿"）的视频。幼儿有时仍然可以在MIT博物馆找到。
+
+\subsection{超越...}
+
+世界上看到了各种关于被动动态行走器主题的伟大的变体。几乎可以肯定最令人印象深刻的是荷兰艺术家Theo Jansen的创作——他喜欢说他正在创造他称之为Strandbeest的"新生命形式"。有许多这些惊人机器的版本——包括他的海滩行走器，它们仅由风驱动（我曾经能够访问Theo的工作室一次；那里风很大）。
+
+这些结果是非常真实的。Robin Deits（一个特别有才华的学生，曾经在一个长周末感到特别受启发）曾经在DRAKE中复制了Theo最早的创作之一。
+
+\section{奔跑的简单模型}
+
+就像行走一样，我们对奔跑动力学和控制的理解通过生物力学领域和机器人学领域之间的良好互动而发展。但在奔跑中，我认为公平地说，机器人学家首先起步了。而且我认为公平地说，它是从Marc Raibert和腿部实验室（最初在CMU，但后来搬到MIT）在1980年代早期建造的一系列跳跃机开始的。在许多机器人学家建造相对笨拙、移动缓慢的行走机器人（当它们设法保持站立时！）的时候，腿部实验室生产了一系列跳跃机，它们以相当大的动能和相当大的风格将自己抛向空中。
+
+直到今天，我仍然有点惊讶于令人印象深刻的奔跑机器人（假设你接受跳跃是奔跑的第一种形式）在令人印象深刻的行走机器人之前出现。我本来以为奔跑会比行走更难的控制和工程任务。但这些跳跃机结果是一种建造简单且非常动态的东西的极其聪明的方法。
+
+Marc Raibert建造他的机器后不久，Dan Koditschek和Martin Buehler开始用更简单的模型分析它们\cite{koditschek1991}。几年后，在与生物学家Bob Full的合作中，他们开始意识到用于描述Raibert跳跃者动力学的简单模型也可以用于描述从奔跑动物获得的实验数据。事实上，它们描述了令人难以置信的大范围的实验结果，动物大小从蟑螂到马不等\cite{full1999}（我认为这项工作的最佳总体总结是\cite{holmes2006}）。最成功的简单模型是所谓的"弹簧倒立摆"（或简称"SLIP"）。
+
+\subsection{弹簧倒立摆（SLIP）}
+
+该模型是一个质点$m$，位于一个无质量、有弹性的腿顶部，腿的静止长度为$l_0$，弹簧常数为$k$。系统的配置由质心的$x, z$位置以及腿的长度$l$和角度$\theta$给出。动力学分段建模——一种动力学控制飞行阶段，另一种控制支撑阶段。
+
+在SLIP中，我们实际上对动力学的每个阶段使用不同的状态变量。在飞行阶段，我们使用状态变量：$x = [x, z, \dot{x}, \dot{z}]^T$。飞行动力学简单地是
+\begin{equation}
+\dot{x} = \begin{bmatrix} \dot{x} \\ \dot{z} \\ 0 \\ -g \end{bmatrix}.
+\end{equation}
+
+由于腿是无质量的，我们假设腿可以瞬时控制到任何位置，所以将腿角度作为控制输入$\theta = u$是合理的。
+
+在"支撑阶段"，我们以极坐标写出动力学，脚锚定在原点。使用状态变量：$x = [r, \theta, \dot{r}, \dot{\theta}]^T$，质量的位置由下式给出
+\begin{equation}
+x_m = \begin{bmatrix} -r\sin\theta \\ r\cos\theta \end{bmatrix}.
+\end{equation}
+
+总能量由质量的动能和重力及腿弹簧的势能给出：
+\begin{equation}
+T = \frac{m}{2}(\dot{r}^2 + r^2\dot{\theta}^2), \quad U = mgr\cos\theta + \frac{k}{2}(l_0 - r)^2.
+\end{equation}
+
+将这些代入拉格朗日方程产生支撑动力学：
+\begin{align}
+m\ddot{r} - mr\dot{\theta}^2 + mg\cos\theta - k(l_0 - r) &= 0, \\
+mr^2\ddot{\theta} + 2mr\dot{r}\dot{\theta} - mgr\sin\theta &= 0.
+\end{align}
+
+我们假设支撑阶段完全是弹道的；在此阶段没有控制输入。
+
+与无轮辋车轮模型不同，带无质量脚趾的弹簧腿理想化意味着与地面碰撞期间没有能量损失。碰撞事件导致过渡到不同的状态空间和不同的动力学模型，但没有速度的瞬时变化。从飞行到支撑的过渡发生在$z - l_0\cos\theta \leq 0$时。从支撑到飞行的过渡发生在支撑腿达到其静止长度时：$r \geq l_0$。
+
+\begin{example}[SLIP模型的仿真]
+你可以使用以下代码仿真弹簧倒立摆：
+
+花点时间阅读定义SpringLoadedInvertedPendulum系统的代码。你可以看到我们仔细注册了混合守卫（见证函数）和重置映射，它告诉数值积分器使用零点穿越事件检测来隔离事件的精确时间，并在此时应用重置更新。它非常优雅，我们已经在一定程度上确保DRAKE中的数值积分例程可以支持它。
+
+我们使用相同的见证函数和重置来仿真行走模型，但那些是用C++实现的。这是一个纯Python实现，使它更容易看到这些细节。
+\end{example}
+
+\subsubsection{顶点间映射的分析}
+
+无轮辋车轮只有两个状态变量（$\theta$和$\dot{\theta}$），由于截面减少一个变量，我们最终得到了一维的庞加莱映射。我们这里有更多的状态变量。还有图形分析的希望吗？
+
+对于这个系统，如果我们将庞加莱截面定义为跳跃的顶点（当$\dot{z} = 0$时），并分析从顶点到顶点的动力学，我们仍然可以取得进展。我们将忽略绝对水平位置$x$和腿角度$\theta$，因为它们与飞行动力学无关。这在顶点仍然给我们留下两个状态变量：水平速度$\dot{x}$和跳跃高度$z$。
+
+重要的是，在顶点，这两个变量是相关的——当你知道一个时，你就知道另一个。这是因为系统中从未添加或移除能量。如果你知道系统中的（恒定）总能量，以及你在顶点的高度，那么你就知道水平速度（最多一个符号）：
+\begin{equation}
+E_{apex}(z, \dot{x}) = \frac{1}{2}m\dot{x}^2 + mgz = E_0.
+\end{equation}
+
+为了使我们的分析较少依赖于我们对特定参数的选择，我们通常使用无量纲总能量，$\tilde{E} = \frac{E}{mgl_0}$，和无量纲弹簧常数，$\tilde{k} = \frac{kl_0}{mg}$来报告任何分析。
+
+将所有这些放在一起，我们可以将给定系统已知总能量评估的顶点间返回映射作为一维庞加莱映射。
+
+\begin{example}[数值SLIP顶点间映射]
+使用零点穿越事件检测从顶点数值积分运动方程，可以给我们顶点间映射。
+
+使用我们的图形阶梯分析（对于离散时间系统），我们可以看到这个映射有两个固定点：一个在0.87米左右"稳定"的固定点，一个在0.92米左右不稳定的固定点。
+
+和往常一样，你应该自己运行这段代码以确保你理解：
+
+我还建议使用此图上各点的初始条件运行仿真。你应该问：为什么图在稳定固定点下方如此突然地截止？嗯，如果顶点小于$l_0\cos\theta$（接触地面时的高度），顶点间映射就变为未定义。此外，当$z$相对于$\tilde{E}$太大时，系统将没有足够的水平能量来穿过支撑阶段并继续向前运动：质心将压缩弹簧，然后向它来的方向向后落下。
+\end{example}
+
+系统总能量的守恒对我们的返回映射分析非常方便，但它应该让你停下来。无轮辋车轮实际上依赖于与地面碰撞的耗散来获得其稳定性。一个能量守恒的系统有机会稳定吗？上面可视化的顶点间映射揭示了"稳定"的固定点，但你必须理解，从$(z, \dot{x})$到仅$z$的投影使用了能量守恒的假设。因此，我们在一维庞加莱映射上的分析只能对偏稳定性（i.s.L.、渐近或指数）做出陈述；我们的分析没有说任何关于系统对改变系统总能量的扰动的稳定性的任何话。
+
+尽管有这个限制，如此简单的系统从各种初始条件收敛到特定的跳跃高度是相当有趣的。观察到这些"分段哈密顿"系统（哈密顿系统因为它们守恒总能量）可以表现出这种偏稳定性在理论物理界产生了相当大的兴趣。阅读\cite{holmes2006}时，你可以感受到这种热情。
+
+\cite{geyer2005}还给出了这个顶点间映射的更彻底分析，包括基于线性（小角度）近似支撑动力学的返回映射动力学的闭式近似。
+
+\subsubsection{SLIP控制}
+
+我们的SLIP分析由于假设腿是无质量的且可以在飞行阶段瞬时移动到期望的触地位置而大大简化了。这对你来说可能听起来像是一种冒犯性的过度简化，但事实上，这些天腿式机器人的强烈趋势是建造使这种抽象（近似）有效的物理设备。特别是对于四足机器人，当你可以将脚瞬时移动到身体正在倒下的方向时，很难摔倒。
+
+假设腿是无质量的也给了我们一个很好的概念优势——将控制设计视为每步做出一次控制决策变得自然。这与我们的庞加莱分析很好地契合——我们可以将SLIP模型的顶点间映射看作是由（标量）控制决策$u[n]$参数化的，该决策设置第$n$次跳跃的触地角度：
+\begin{equation}
+x_p[n+1] = P(x_p[n], u[n]).
+\end{equation}
+
+这个系统可以像任何其他离散时间系统一样被稳定。例如，在跳跃固定点附近线性化顶点间映射，并使用（离散时间）线性二次调节器设计控制器是完全可以合理的。
+
+结果证明，对于SLIP模型，有一个更有趣的方法可用。如果我们将控制努力的成本设为零（与我们无质量腿的假设一致），那么要采取的最优动作是在单跳中将系统精确驱动到期望固定点的动作。这就是所谓的死区控制器。并非所有系统都可以这种方式稳定，但\cite{geyer2005}表明，顶点间映射中触地角度与跳跃高度之间的关系是一个可逆的关系（在系统总能量的范围内）：给定期望的跳跃高度，可以唯一选择将在下一个顶点实现它的触地角度。
+
+花点时间反思一下。在连续时间中，如果我移除对控制输入的成本，那么最优动作将是无界的，或者如果有输入限制则是bang-bang。但在离散时间系统中，这不一定如此——人们通常可以在有限步数内以有界控制输入实现完全收敛——这对应于连续时间中的有限时间收敛。对于这个简单的奔跑模型，特别优雅的是，这种收敛甚至可以在一步内实现。
+
+事实上，SLIP模型的死区控制的故事变得更好。\cite{ernst2009}观察到，实现死区顶点到顶点的期望触地角度是期望跳跃高度（或等效的前进速度）的光滑函数。现在想象我们试图在崎岖地形上以恒定速度奔跑/跳跃。作为额外奖励，让我们盲目地做——没有对地形高度的感知。结果证明，鉴于触地角度与奔跑速度之间的这种光滑关系，可以扫过一个开环腿角度轨迹（仅基于自顶点以来的时间），使得无论脚何时碰巧与地面碰撞，它总是在精确的死刑触地角度！
+
+人们不会期望使用"盲目"、"奔跑"、"崎岖地形"和"死区控制"这些术语同时描述一种控制策略。但是那里就是这样。一个非常漂亮的结果！作者继续研究了这种观察是否有助于解释生物力学中已知的"地速匹配"现象——人类/动物在触地时刻积极摆动腿与地面相遇的趋势。
+
+\subsubsection{SLIP扩展}
+
+原始的SLIP模型，也许是受跳跃机器人的启发，结果在描述广泛动物范围的质心垂直动力学方面相当有效\cite{holmes2006}。值得注意的是，实验表明，无量纲单腿刚度对于从0.001千克蟑螂到135千克马的各种动物都非常接近10\cite{koditschek2004}。但SLIP模型及其适度的扩展也被用于理解蟑螂的横向稳定性，产生了我一直以来最喜欢的实验视频之一\cite{jindrich2002}。
+
+\subsection{MIT腿部实验室的跳跃机器人}
+
+\subsubsection{平面单足跳跃器}
+
+三部分控制策略：解耦跳跃高度、身体姿态和前进速度的控制\cite{raibert1986}。
+
+\subsubsection{四条腿奔跑如同一条腿}
+
+双足、四足和后空翻...\cite{raibert1986b}
+
+\subsection{迈向类人奔跑}
+
+\section{能行走和奔跑的简单模型}
+
+\section{练习}
+
+\begin{exercise}[一维跳跃器]
+在这个练习中，我们实现了\cite{raibert1984}中提出的一维控制器版本。目标是通过产生稳定的共振振荡来控制跳跃器的垂直运动，使系统在给定高度跳离地面。我们通过仔细分析跳跃周期的能量来实现这一点：所有细节都在笔记本中。除了详细理解跳跃系统的动力学外，在笔记本中，你被要求编写两段代码：
+
+\begin{enumerate}
+\item[(a)] 一个函数，给定跳跃器的状态，返回其总机械能。
+\item[(b)] 跳跃控制器类。这是一个DRAKE VectorSystem，在每个采样时间读取跳跃器的状态并返回跳跃器弹簧的预加载，使系统以期望高度跳跃。控制器综合所需的所有必要信息都在笔记本中给出。
+\end{enumerate}
+\end{exercise}
+
+\begin{thebibliography}{99}
+\bibitem{strogatz1994} Steven H. Strogatz, "Nonlinear Dynamics and Chaos: With Applications to Physics, Biology, Chemistry, and Engineering", Perseus Books, 1994.
+
+\bibitem{koditschek1991} Daniel E. Koditschek and Martin Buehler, "Analysis of a Simplified Hopping Robot", International Journal of Robotics Research, vol. 10, no. 6, pp. 587-605, Dec, 1991.
+
+\bibitem{collins2001} Steven H. Collins and Martijn Wisse and Andy Ruina, "A Three-Dimensional Passive-Dynamic Walking Robot with Two Legs and Knees", International Journal of Robotics Research, vol. 20, no. 7, pp. 607-615, July, 2001.
+
+\bibitem{mcmahon1980} Simon Mochon and Thomas A. McMahon, "Ballistic walking: An improved model", Mathematical Biosciences, vol. 52, no. 3-4, pp. 241-260, December, 1980.
+
+\bibitem{mcgeer1990} Tad McGeer, "Passive Dynamic Walking", International Journal of Robotics Research, vol. 9, no. 2, pp. 62-82, April, 1990.
+
+\bibitem{coleman1998} Michael J. Coleman, "A Stability Study of a Three-Dimensional Passive-Dynamic Model of Human Gait", PhD thesis, Cornell University, 1998.
+
+\bibitem{goswami1996} Ambarish Goswami and Benoit Thuilot and Bernard Espiau, "Compass-Like Biped Robot Part I: Stability and Bifurcation of Passive Gaits", Tech. Report, RR-2996, October, 1996.
+
+\bibitem{goswami1999} A. Goswami, "Postural stability of biped robots and the foot rotation indicator (FRI) point", International Journal of Robotics Research, vol. 18, no. 6, 1999.
+
+\bibitem{spong2003} Mark W. Spong and Gagandeep Bhatia, "Further Results on Control of the Compass Gait Biped", Proc. IEEE International Conference on Intelligent Robots and Systems (IROS), pp. 1933-1938, 2003.
+
+\bibitem{hsu2007} Vanessa Hsu, "Passive dynamic walking with knees: A Point-foot model", February, 2007.
+
+\bibitem{mochon1980} Simon Mochon and Thomas A. McMahon, "Ballistic Walking", Journal of Biomechanics, vol. 13, pp. 49-57, 1980.
+
+\bibitem{collins2005} Steven H. Collins and Andy Ruina and Russ Tedrake and Martijn Wisse, "Efficient bipedal robots based on passive-dynamic walkers", Science, vol. 307, pp. 1082-1085, February 18, 2005.
+
+\bibitem{full1999} R.J. Full and D.E. Koditschek, "Templates and anchors: neuromechanical hypotheses of legged locomotion on land", Journal of Experimental Biology, vol. 202, no. 23, pp. 3325-3332, 1999.
+
+\bibitem{holmes2006} Philip Holmes and Robert J. Full and Dan Koditschek and John Guckenheimer, "The Dynamics of Legged Locomotion: Models, Analyses, and Challenges", SIAM Review, vol. 48, no. 2, pp. 207-304, 2006.
+
+\bibitem{geyer2005} Hartmut Geyer, "Simple models of legged locomotion based on compliant limb behavior", PhD thesis, University of Jena, 2005.
+
+\bibitem{ernst2009} Michael Ernst and Hartmut Geyer and Reinhard Blickhan, "Spring-legged locomotion on uneven ground: a control approach to keep the running speed constant", International Conference on Climbing and Walking Robots, pp. 639-644, 2009.
+
+\bibitem{koditschek2004} Daniel E Koditschek and Robert J Full and Martin Buehler, "Mechanical aspects of legged locomotion control", Arthropod structure \& development, vol. 33, no. 3, pp. 251-272, 2004.
+
+\bibitem{jindrich2002} DL Jindrich and RJ Full, "Dynamic stabilization of rapid hexapedal locomotion", J Exp Biol, vol. 205, no. Pt 18, pp. 2803-23, Sep, 2002.
+
+\bibitem{raibert1986} Marc H. Raibert, "Legged Robots That Balance", The MIT Press, 1986.
+
+\bibitem{raibert1986b} Raibert and M. H. and Chepponis and M. and Brown and H. B., "Running on four legs as though they were one", IEEE Journal of Robotics and Automation, vol. 2, no. 2, pp. 70-82, 1986.
+
+\bibitem{raibert1984} Marc H. Raibert, "Hopping in legged systems: Modeling and simulation for the 2D one-legged case", IEEE Trans. Systems, Man, and Cybernetics, vol. 14, pp. 451-463, 1984.
+\end{thebibliography}
+

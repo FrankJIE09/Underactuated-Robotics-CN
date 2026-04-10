@@ -1,0 +1,948 @@
+CHAPTER 8
+Linear Quadratic Regulators
+While solving the dynamic programming problem for continuous systems is very
+hard in general, there are a few very important special cases where the solutions are
+very accessible. Most of these involve variants on the case of linear dynamics and
+convex (e.g. positive quadratic) cost. The simplest case, called the linear quadratic
+regulator (LQR), is formulated as stabilizing a time-invariant linear system to the
+origin.
+
+The linear quadratic regulator is likely the most important and influential result in
+optimal control theory to date. In this chapter we will derive the basic algorithm and
+a variety of useful extensions.
+
+
+8.1 BASIC DERIVATION
+Consider a linear time-invariant system in state-space form,
+
+                                            ẋ = Ax + Bu,
+
+with the infinite-horizon cost function given by
+                           ∞
+                 J=∫           [x T Qx + u T Ru]dt,     Q = Q T ⪰ 0, R = R T ≻ 0.
+                       0
+
+Our goal is to find the optimal cost-to-go function J ∗ (x) which satisfies the HJB:
+
+                                                              ∂J ∗
+                    ∀x,        0 = min [x T Qx + u T Ru +          (Ax + Bu)].
+                                     u                        ∂x
+
+There is one important step here -- it is well known that for this problem the optimal
+cost-to-go function is quadratic. This is easy to verify. Let us choose the form:
+
+                                    J ∗ (x) = x T Sx,   S = S T ⪰ 0.
+
+The gradient of this function is
+
+                                             ∂J ∗
+                                                  = 2x T S.
+                                             ∂x
+Since we have guaranteed, by construction, that the terms inside the min are
+quadratic and convex (because R ≻ 0), we can take the minimum explicitly by finding
+the solution where the gradient of those terms vanishes:
+
+                                  ∂
+                                    = 2u T R + 2x T SB = 0.
+                                 ∂u
+This yields the optimal policy
+
+                            u ∗ = π ∗ (x) = −R −1 B T Sx = −Kx.
+
+Inserting this back into the HJB and simplifying yields
+
+                           0 = x T [Q − SBR −1 B T S + 2SA]x.
+
+All of the terms here are symmetric except for the 2SA, but since x T SAx = x T A T Sx,
+we can write
+
+                        0 = x T [Q − SBR −1 B T S + SA + A T S]x.
+
+and since this condition must hold for all x, it is sufficient to consider the matrix
+equation
+
+                           0 = SA + A T S − SBR −1 B T S + Q.
+
+This extremely important equation is a version of the algebraic Riccati equation.
+Note that it is quadratic in S, making its solution non-trivial, but it is well known
+that the equation has a single positive-definite solution if and only if the system is
+controllable. Moreover, there are good numerical methods for finding that solution,
+even in high-dimensional problems. Both the optimal policy and optimal cost-to-
+go    function    are   available    from    DRAKE      by    calling    (K,S)       =
+LinearQuadraticRegulator(A,B,Q,R).
+
+If the appearance of the quadratic form of the cost-to-go seemed mysterious,
+consider that the solution to the linear system ẋ = (A − BK)x takes the form
+x(t) = e (A−BK)t x(0), and try inserting this back into the integral cost function. You'll
+see that the cost takes the form J = x T (0)Sx(0).
+
+It is worth examining the form of the optimal policy more closely. Since the value
+function represents cost-to-go, the optimal actions will move down this landscape as
+quickly as possible. Indeed, −Sx is in the direction of steepest descent of the value
+function. However, not all directions are possible to achieve in state-space. −B T Sx
+ represents precisely the projection of the steepest descent onto the action space,
+and is the steepest descent achievable with the control inputs u. Finally, the pre-
+scaling by the matrix R −1 biases the direction of descent to account for relative cost
+weightings that we have placed on the different control inputs. Note that although
+this interpretation is straight-forward, the slope that we are descending (in the value
+function, S) is a function that takes into account the long-term dynamics and cost.
+
+
+ Example 8.1 (LQR for the Double Integrator)
+ Now we can use LQR to reproduce our HJB example from the previous chapter:
+
+  import numpy as np
+  from pydrake.all import LinearQuadraticRegulator
+
+  # Define the double integrator's state space matrices.
+  A = np.array([[0, 1], [0, 0]])
+  B = np.array([[0], [1]])
+  Q = np.eye(2)
+  R = np.eye(1)
+  (K, S) = LinearQuadraticRegulator(A, B, Q, R)
+  print("K = " + str(K))
+  print("S = " + str(S))
+
+ As in the hand-derived example, our numerical solution returns
+
+                                                            √
+                                   K = [1, √3],          S=[ 3         1 ].
+                                                             1        √3
+
+
+
+8.1.1 Local stabilization of nonlinear systems
+
+LQR is extremely relevant to us even though our primary interest is in nonlinear
+dynamics, because it can provide a local approximation of the optimal control
+solution for the nonlinear system. Given the nonlinear system ẋ = f(x, u), and a
+stabilizable operating point, (x 0 , u 0 ), with f(x 0 , u 0 ) = 0. We can define a relative
+coordinate system
+
+                                        x̄ = x − x 0 ,    ū = u − u 0 ,
+
+and observe that
+
+                                              ˙ = ẋ = f(x, u),
+                                              x̄
+
+which we can approximate with a first-order Taylor expansion to
+
+                                 ∂f(x 0 , u 0 )              ∂f(x 0 , u 0 )
+           ˙ ≈ f(x 0 , u 0 ) +
+           x̄                                   (x − x 0 ) +                (u − u 0 ) = Ax̄ + Bū.
+                                    ∂x                          ∂u
+Similarly, we can define a quadratic cost function in the error coordinates, or take
+a (positive-definite) second-order approximation of a nonlinear cost function about
+the operating point (linear and constant terms in the cost function can be easily
+incorporated into the derivation by parameterizing a full quadratic form for J ∗ , as
+seen in the Linear Quadratic Tracking derivation below).
+
+The resulting controller takes the form ū ∗ = −Kx̄ or
+
+                                          u ∗ = u 0 − K(x − x 0 ).
+
+For     convenience,   DRAKE   allows  you   to   call   controller       =
+LinearQuadraticRegulator(system, context, Q, R) on most dynamical systems
+(including block diagrams built up of many subsystems); it will perform the
+linearization for you.
+
+
+ Example 8.2                     (LQR        for         Acrobots,            Cart-Poles,             and
+ Quadrotors)
+ LQR provides a very satisfying solution to the canonical "balancing" problem that
+ we've already described for a number of model systems. Here is the notebook with
+ those examples, again:
+
+ I find it very compelling that the same derivation (and effectively identical code)
+ can stabilize such a diversity of systems!
+
+
+
+
+8.2 FINITE-HORIZON FORMULATIONS
+Recall that the cost-to-go for finite-horizon problems is time-dependent, and
+therefore the HJB sufficiency condition requires an additional term for ∂J
+                                                                         ∂t .
+                                                                                            ∗
+
+
+
+
+                                                                   ∂J ∗           ∂J ∗
+                  ∀x, ∀t ∈ [t 0 , t f ],   0 = min [ℓ(x, u) +           f(x, u) +      ].
+                                                 u                 ∂x              ∂t
+
+
+8.2.1 Finite-horizon LQR
+
+Consider systems governed by an LTI state-space equation of the form
+
+                                               ẋ = Ax + Bu,
+
+and a finite-horizon cost function, J = h(x(t f )) + ∫ 0 f ℓ(x(t), u(t))dt, with
+                                                                   t
+
+
+
+                                     h(x) = x T Q f x,      Q f = Q Tf ⪰ 0
+                    ℓ(x, u) = x T Qx + u T Ru,             Q = Q T ⪰ 0, R = R T ≻ 0
+
+Writing the HJB, we have
+
+                                                           ∂J ∗             ∂J ∗
+                     0 = min [x T Qx + u T Ru +                 (Ax + Bu) +      ].
+                             u                             ∂x                ∂t
+
+Due to the positive definite quadratic form on u, we can find the minimum by setting
+the gradient to zero:
+
+                                          ∂               ∂J ∗
+                                              = 2u T R +       B=0
+                                         ∂u               ∂x
+                                                        1         ∂J ∗ T
+                                    u ∗ = π ∗ (x, t) = − R −1 B T
+                                                        2         ∂x
+In order to proceed, we need to investigate a particular form for the cost-to-go
+function, J ∗ (x, t). Let's try a solution of the form:
+
+                                 J ∗ (x, t) = x T S(t)x,    S(t) = S T (t) ≻ 0.
+
+In this case we have
+
+                                   ∂J ∗                    ∂J∗
+                                        = 2x T S(t),           = x T S(t)x,
+                                                                     ˙
+                                   ∂x                       ∂t
+and therefore
+
+                                      u ∗ = π ∗ (x, t) = −R −1 B T S(t)x
+                 0 = x T [Q − S(t)BR −1 B T S(t) + S(t)A + A T S(t) + S(t)]x.
+                                                                      ˙
+
+Therefore, S(t) must satisfy the condition (known as the continuous-time differential
+Riccati equation):
+
+                        ˙ = S(t)A + A T S(t) − S(t)BR −1 B T S(t) + Q,
+                       −S(t)
+
+and the terminal condition
+
+                                                 S(t f ) = Q f .
+
+Since we were able to satisfy the HJB with the minimizing policy, we have met
+the sufficiency condition, and have found the optimal policy and optimal cost-to-go
+function.
+
+Note that the infinite-horizon LQR solution described in the prequel is exactly the
+steady-state solution of this equation, defined by S(t)
+                                                    ˙ = 0. Indeed, for controllable
+systems this equation is stable (backwards in time), and as expected the finite-
+horizon solution converges on the infinite-horizon solution as the horizon time limits
+to infinity.
+The solution S(t) will be the result of numerical integration. On weakly controllable
+systems (like the perching airplane), I've found that even error-controlled
+integration can lead to crippling numerical artifacts such as the loss of symmetry
+or positive definiteness. For a more robust numerical solution, we can instead
+integrate a factorization of S that ensures these properties are maintained. Taking
+S(t) = P(t)P T (t), and again using the fact that x T PP           ˙ T x, we can write the
+                                                       ˙ T x = x T PP
+"square-root form" of the Riccati differential equation:
+                                       1                     1                                    1
+              ˙
+             −P(t) = A T P(t) −          S(t)BR −1 B T P(t) + QP −T (t),             P(t f ) = Q f2 .
+                                       2                     2
+This form does require that P(t) is invertible, which in turn requires that Q f ≻ 0.
+
+
+8.2.2 Time-varying LQR
+
+The derivation above holds even if the dynamics are given by
+
+                                             ẋ = A(t)x + B(t)u.
+
+Similarly, the cost functions Q and R can also be time-varying. This is quite
+surprising, as the class of time-varying linear systems is a quite general class of
+systems. It requires essentially no assumptions on how the time-dependence enters,
+except perhaps that if A or B is discontinuous in time then one would have to use
+the proper techniques to accurately integrate the differential equation.
+
+
+8.2.3 Local trajectory stabilization for nonlinear systems
+
+One of the most powerful applications of time-varying LQR involves linearizing
+around a nominal trajectory of a nonlinear system and using LQR to provide a
+trajectory controller. This will tie in very nicely with the algorithms we develop in
+the chapter on trajectory optimization.
+
+Let us assume that we have a nominal trajectory, x 0 (t), u 0 (t) defined for t ∈ [t 1 , t 2 ].
+Similar to the time-invariant analysis, we begin by defining a local coordinate system
+relative to the trajectory:
+
+                                x̄(t) = x(t) − x 0 (t),    ū(t) = u(t) − u 0 (t).
+
+Now we have
+
+                                     ˙ = ẋ − ẋ 0 = f(x, u) − f(x 0 , u 0 ),
+                                     x̄
+
+which we can again approximate with a first-order Taylor expansion to
+
+                        ∂f(x 0 , u 0 )              ∂f(x 0 , u 0 )
+  ˙ ≈ f(x 0 , u 0 ) +
+  x̄                                   (x − x 0 ) +                (u − u 0 ) − f(x 0 , u 0 ) = A(t)x̄ + B(t)ū.
+                           ∂x                          ∂u
+This is very similar to using LQR to stabilize a fixed-point, but with some important
+differences. First, the linearization is time-varying. Second, our linearization is
+valid for any state along a feasible trajectory (not just fixed-points), because the
+coordinate system is moving along with the trajectory.
+
+Similarly, we can define a quadratic cost function in the error coordinates, or take a
+(positive-definite) second-order approximation of a nonlinear cost function along the
+trajectory (linear and constant terms in the cost function can be easily incorporated
+into the derivation by parameterizing a full quadratic form for J ∗ , as seen in the
+Linear Quadratic Tracking derivation below).
+
+The resulting controller takes the form ū ∗ = −K(t)x̄ or
+
+                                       u ∗ = u 0 (t) − K(t)(x − x 0 (t)).
+
+DRAKE provides a FiniteHorizonLinearQuadraticRegulator method; if you pass it
+a nonlinear systems it will perform the linearization in the proper coordinates for
+you using automatic differentiation.
+
+Remember that stability is a statement about what happens as time goes to infinity.
+In order to talk about stabilizing a trajectory, the trajectory must be defined for all
+t ∈ [t 1 , ∞). This can be accomplished by considering a finite-time trajectory which
+terminates at a stabilizable fixed-point at a time t 2 ≥ t 1 , and remains at the fixed
+point for t ≥ t 2 . In this case, the finite-horizon Riccati equation is initialized with the
+infinite-horizon LQR solution: S(t 2 ) = S ∞ , and solved backwards in time from t 2 to t 1
+ for the remainder of the trajectory. And now we can say that we have stabilized the
+trajectory!
+
+
+8.2.4 Linear Quadratic Optimal Tracking
+
+For completeness, we consider a slightly more general form of the linear quadratic
+regulator. The standard LQR derivation attempts to drive the system to zero.
+Consider now the problem:
+
+                                              ẋ = Ax + Bu
+                       h(x) = (x − x d (t f )) T Q f (x − x d (t f )),         Q f = Q Tf ⪰ 0
+               ℓ(x, u, t) = (x − x d (t)) T Q(x − x d (t)) + (u − u d (t)) T R(u − u d (t)),
+                                      Q = Q T ⪰ 0, R = R T ≻ 0
+
+Now, guess a solution
+
+                 J ∗ (x, t) = x T S xx (t)x + 2x T s x (t) + s 0 (t),        S xx (t) = S Txx (t) ≻ 0.
+
+In this case, we have
+
+               ∂J ∗                                    ∂J ∗
+                    = 2x T S xx (t) + 2s Tx (t),            = xT S
+                                                                 ˙ xx (t)x + 2x T ṡ x (t) + ṡ 0 (t).
+               ∂x                                       ∂t
+Using the HJB,
+
+                                                                                        ∂J ∗             ∂J ∗
+ 0 = min [(x − x d (t)) T Q(x − x d (t)) + (u − u d (t)) T R(u − u d (t)) +                  (Ax + Bu) +      ],
+       u                                                                                ∂x                ∂t
+
+we have
+
+                         ∂
+                           = 2(u − u d (t)) T R + (2x T S xx (t) + 2s Tx (t))B = 0,
+                        ∂u
+                            u ∗ (t) = u d (t) − R −1 B T [S xx (t)x + s x (t)]
+
+The HJB can be satisfied by integrating backwards
+
+                 ˙ xx (t) =Q − S xx (t)BR −1 B T S xx (t) + S xx (t)A + A T S xx (t)
+                −S
+                 −ṡ x (t) = − Qx d (t) + [A T − S xx BR −1 B T ]s x (t) + S xx (t)Bu d (t)
+                  −ṡ 0 (t) =x d (t) T Qx d (t) − s Tx (t)BR −1 B T s x (t) + 2s x (t) T Bu d (t),
+
+from the final conditions
+
+                                         S xx (t f ) =Q f
+                                          s x (t f ) = − Q f x d (t f )
+                                          s 0 (t f ) =x Td (t f )Q f x d (t f ).
+
+Notice that the solution for S xx is the same as the simpler LQR derivation, and
+is symmetric (as we assumed). Note also that s 0 (t) has no effect on control (even
+indirectly), and so can often be ignored.
+
+A quick observation about the quadratic form, which might be helpful in debugging.
+We know that J(x, t) must be uniformly positive. This is true iff S xx ≻ 0 and
+             xx s x , which comes from evaluating the function at x min (t) defined by
+s 0 > s Tx S −1
+                                 = 0.
+    ∂J ∗ (x,t)
+[      ∂x      ]
+                 x=x   min (t)
+
+
+
+
+8.2.5 Linear Final Boundary Value Problems
+
+The finite-horizon LQR formulation can be used to impose a strict final boundary
+value condition by setting an infinite Q f . However, integrating the Riccati equation
+backwards from an infinite initial condition isn't very practical. To get around this,
+let us consider solving for P(t) = S(t) −1 . Using the matrix relation dSdt = −S −1 dS
+                                                                                    dt S ,
+                                                                          −1
+                                                                                        −1
+
+we have:
+
+                                     ˙
+                                    −P(t) = −P(t)QP(t) + BR −1 B − AP(t) − P(t)A T ,
+
+with the final conditions
+
+                                                         P(t f ) = 0.
+
+This Riccati equation can be integrated backwards in time for a solution.
+
+It is very interesting, and powerful, to note that, if one chooses Q = 0, therefore
+imposing no position cost on the trajectory before time T , then this inverse Riccati
+equation becomes a linear ODE which can be solved explicitly. These relationships
+are used in the derivation of the controllability Grammian, but here we use them to
+design a feedback controller.
+
+
+8.3 VARIATIONS AND EXTENSIONS
+
+8.3.1 Discrete-time Riccati Equations
+
+Essentially all of the results above have a natural correlate for discrete-time systems.
+What's more, the discrete time versions tend to be simpler to think about in the
+model-predictive control (MPC) setting that we'll be discussing below and in the next
+chapters.
+
+Consider the discrete time dynamics:
+
+                                                x[n + 1] = Ax[n] + Bu[n],
+
+and we wish to minimize
+                                 N−1
+                         min ∑ x T [n]Qx[n] + u T [n]Ru[n],             Q = Q T ⪰ 0, R = R T ≻ 0.
+                                  n=0
+
+The cost-to-go is given by
+
+                                    J(x, n − 1) = min x T Qx + u T Ru + J(Ax + Bu, n).
+                                                   u
+
+If we once again take
+
+                                          J(x, n) = x T S[n]x,   S[n] = S T [n] ≻ 0,
+
+then we have
+
+                                  u ∗ [n] = −K[n]x[n] = −(R + B T S[n]B) −1 B T S[n]Ax[n],
+
+yielding
+
+           S[n − 1] = Q + A T S[n]A − (A T S[n]B)(R + B T S[n]B) −1 (B T S[n]A),               S[N] = 0,
+
+which is the famous Riccati difference equation. The infinite-horizon LQR solution is
+given by the (positive-definite) fixed-point of this equation:
+                       S = Q + A T SA − (A T SB)(R + B T SB) −1 (B T SA).
+
+Like in the continuous time case, this equation is so important that we have special
+numerical recipes for solving this discrete-time algebraic Riccati equation (DARE).
+DRAKE delegates to these numerical methods automatically when you evaluate the
+LinearQuadraticRegulator method on a system that has only discrete state and a
+single periodic time step.
+
+
+ Example 8.3 (Discrete-time vs Continuous-time LQR)
+ You can explore the relationship between the discrete-time and continuous-time
+ formulations in this notebook:
+
+
+In reinforcement learning, it is popular to consider the infinite-horizon "discounted"
+cost: min ∑ ∞
+            n=0 γ (x [n]Qx[n] + u [n]Ru[n]). The optimal controller is
+                 n  T            T
+
+
+                                u ∗ = −γ(R + γB T SB) −1 B T SAx.
+
+and the corresponding Riccati equation is
+
+                     S = Q + γA T SA − γ 2 (A T SB)(R + γB T SB) −1 (B T SA),
+
+whose solution         can    be   found     using     DiscreteAlgebraicRiccatiEquation
+(√γA, B, Q, γ1 R).
+
+
+ Example 8.4 (LQR via Fitted Value Iteration)
+ In the dynamic programming chapter, we developed general purpose tools for
+ approximating value functions with function approximators. I think it is
+ particularly illustrative to see how these work out for LQR. Let's consider the
+ discrete-time, infinite-horizon, discounted case.
+
+ For LQR, we know that the optimal value function will take a quadratic form, x T Sx.
+  Although it is quadratic in x, this form is linear in the parameters, S. We can
+ leverage some of the special tools for fitted value iteration with a linear function
+ approximator.
+
+ I've included two versions of the value iteration update in the notebook -- one that
+ samples over both x and u, and one that samples only over x and uses the LQR
+ policy (given the current estimated cost-to-go) to determine u. The difference is
+ not subtle when γ → 1. Take a look!
+
+ We must remember that there are multiple solutions to the Riccati equation -- the
+ solution to the LQR problem is the (unique) positive definite solution. But there
+ are non-positive definite solutions, too, which lead to unstable controllers -- these
+ solutions do achieve zero Bellman residual. Every solution to the Riccati equation
+ is a fixed point of the (fitted) value iteration update, but only the positive-definite
+ solution is a stable fixed point of the algorithm.
+
+ To see this, write J(x)
+                       ^   = x T (S ∗ + Δ)x, where S ∗ is any solution to the Riccati
+ equation, and Δ is a small deviation matrix. If we write the error dynamics through
+ the fitted value iteration update, we can see that
+
+                               Δ i+1 = (A − BK i ) T Δ i (A − BK i ),
+
+ where K i is the optimal controller given S i = S ∗ + Δ i ≈ K ∗ . This error converges to
+ zero if and only if (A − BK ∗ ) is stable, which is only if S ∗ ≻ 0.
+
+ Go ahead and try many different initial S in the code to verify it for yourself.
+8.3.2 LQR with input and state constraints
+
+A natural extension for linear optimal control is the consideration of strict
+constraints on the inputs or state trajectory. Most common are linear inequality
+constraints, such as ∀n, |u[n]| ≤ 1 or ∀n, x[n] ≥ −2 (any linear constraints of the form
+Cx + Du ≤ e can be solved with the same tools). Much is known about the solution
+to this problem in the discrete-time case, but it's computation is signficantly harder
+than the unconstrained case. Almost always, we give up on solving for the best
+control policy in closed form, and instead solve for the optimal control trajectory
+u[⋅] from a particular initial condition x[0] over some finite horizon. Fortunately, this
+problem is a convex optimization and we can often solve it quickly and reliably
+enough to solve it at every time step, effectively turning a motion planning algorithm
+into a feedback controller; this idea is famously known as model-predictive control
+(MPC). We will provide the details in the trajectory optimization chapter.
+
+
+8.3.3 LQR on a manifold
+
+One important case that does have closed-form solutions is LQR with linear equality
+constraints. This is particularly relevant in the case of stabilizing robots with
+kinematic constraints such as a closed kinematic chain, which appears in four-bar
+linkages or even for the linearization of a biped robot with two feet on the ground.
+
+Our formulation is as follows: in addition to the linear dynamics (in continuous
+time or discrete time), we have a linear equality constraint of the form Fx = 0,
+ with F ∈ R (n−d)×n . Form a matrix P ∈ R d×n that forms an orthonormal basis for the
+nullspace of F, such that
+
+                                PP T = I d×d ,   PF T = 0 d×(n−d) .
+
+Then for any x we can write x = P T y + F T z, form some y ∈ R d and z ∈ R n−d . However,
+as the result of the constraints we know that Fx = z = 0. Instead of stabilizing x via
+LQR, we will stabilize y, using the projected cost and dynamics given by
+
+                      A y = PA x P T ,     B y = PB x ,      Q y = PQ x P T
+
+where A x , B x , and Q x are the matrices from the full coordinates model. I've chosen
+to write it this way because it is the same in both discrete and continuous time. The
+resulting cost-to-go is given by S x = P T S y P and the controller is given by K x = K y P,
+and the where K y , S y are the solutions to the reduced LQR problem in y.
+
+More generally, for a nonlinear system with nonlinear equality constraints, we would
+linearize both the system dynamics and the constraint, and then apply the derivation
+above. [1, IIIb] provides the time-varying LQR version, which follows naturally.
+
+
+ Example 8.5 (Balancing a Segway)
+ A nice example of this is the task of balancing a Segway in the x − z plane. In
+ 3D, one could either consider the nonholonomic wheels of the Segway, or turn
+ it into a Ballbot. For the purposes of simulation, one can simply construct the
+ ground, the ball, and the bot with appropriate collision geometry, and drop it into
+ MultibodyPlant. The frictional contact between the ball and the ground generates
+ the expected dynamics.
+
+ Designing the LQR controller is another story. We will use a PlanarJoint for the
+ floating base, giving us 4 degrees of freedom: [x, z, θ ball , θ bot−ball ]. If we linearize this
+ model and call LQR, the LQR call will fail because the system is not controllable
+ in the full coordinates. The first reason is easy to see: there is nothing that the
+ actuators can do to change z, the vertical position of the ball. Perhaps the more
+ subtle reason is that there is a (holonomic) constraint from the ball rolling without
+ slip on the ground: x = −rθ ball , where r is the radius of the ball.
+
+ I will use one small implementation "trick". In my code, rather than deal with
+ finding the resting penetration of the ball, I decided to remove the vertical degree
+ of freedom completely, and used a prismatic joint for x and a revolute joint for
+ θ ball instead of the PlanarJoint for the floating base. I configured it so that the
+ ball was sufficiently in penetration that the normal forces from the ground were
+ substantial enough that the friction cone could support the horizontal frictional
+ forces I needed to roll. This effectively implements the z constraint by construction
+ (completely removing that degree of freedom).
+
+ To use LQR, we will write the constraints x = −rθ ball and the implied ẋ = −rθ˙ball as
+
+                               Fx = [1       r 0       0    0    0]x = 0
+                                     0       0 0       1    r    0
+
+ The nullspace matrix P can be obtained numerically, but here it was simple enough
+ to get from inspection,
+                               r
+                           ⎡ √1+r 2
+                                      −√ 1 2       0         0        0      0⎤
+                                         1+r
+
+                      P=       0         0         1         0        0      0 .
+                                                             r
+                               0         0         0       √1+r 2
+                                                                    −√ 1 2   0
+                                                                      1+r
+                           ⎣                                                     ⎦
+                               0         0         0         0        0      1
+
+ We can obtain the matrices A x ∈ R 6×6 , B x ∈ R 6×1 by linearizing the MultibodyPlant
+ dynamics. Then we will call LQR with the projected matrices. Note that the we
+ will use the discrete-time dynamics mode of the MultibodyPlant (by passing in
+ a non-zero time_step to the constructor), because discrete-time dynamics engine
+ contains our most advanced and robust algorithms for simulating contact.
+
+ Importantly, although we design the LQR controller using the reduced model, we
+ can run this controller directly on the original model.
+
+
+
+8.3.4 LQR for linear systems in implicit form
+
+Consider a linear system given by the state-space equations,
+
+
+
+
+                           ⎢⎥
+8.3.5 LQR as a convex optimization
+                                       Eẋ = Ax + Bu,
+
+where E may or may not be invertible. We consider this model to be in "implicit
+form", and will discuss much more about the use of implicit forms, and their strong
+connections to mechanical systems, in the next chapter. Under stabilizability and
+detectability conditions[2], the solution for the standard infinite-horizon LQR cost
+function is given by
+
+                        J ∗ (x) = x T E T SEx,         u ∗ = −R −1 B T SEx,
+
+where S is the positive-definite solution to a generalized Riccati equation:
+
+                        E T SA + ASE T − E T SBR −1 B T SE + Q = 0.
+
+The discrete-time form follows similarly.
+
+
+
+
+One can also design the LQR gains using linear matrix inequalities (LMIs). I will
+defer the derivation til we cover the policy gradient view of LQR, because the
+LMI formulation is based on a change of variables from the basic policy evaluation
+criterion. If you want to look ahead, you can find that formulation here.
+
+Solving the algebraic Riccati equation is still the preferred way of computing the
+LQR solution. But it is helpful to know that one could also compute it with convex
+optimization. In addition to deepening our understanding, this can be useful for
+generalizing the basic LQR solution (e.g. for robust stabilization) or to solve for the
+LQR gains jointly as part of a bigger optimization.
+
+
+8.3.6 Finite-horizon LQR via least squares
+
+We can also obtain the solution to the discrete-time finite-horizon (including the
+time-varying or tracking variants) LQR problem using optimization -- in this case it
+actually reduces to a simple least-squares problem. The presentation in this section
+can be viewed as a simple implementation of the Youla parameterization (sometimes
+called "Q-parameterization") from controls. Small variations on the formulation here
+play an important role in the minimax variants of LQR (which optimize a worst-case
+performance), which we will discuss in the robust control chapter (e.g. [3, 4]).
+
+First, let us appreciate that the default parameterization is not convex. Given
+                 N−1
+             min ∑ x T [n]Qx[n] + u T [n]Ru[n],         Q = Q T ⪰ 0, R = R T ≻ 0
+                  n=0
+                          subject to x[n + 1] = Ax[n] + Bu[n],
+                                       x[0] = x 0
+
+if we wish to search over controllers of the form
+
+                                        u[n] = K n x[n],
+
+then we have
+
+                        x[1] = Ax 0 + BK 0 x 0 ,
+                        x[2] = A(A + BK 0 )x 0 + BK 1 (A + BK 0 )x 0
+                                  n−1
+                        x[n] = (∏(A + BK i ))x 0
+                                  i=0
+
+As you can see, the x[n] terms in the cost function include our decision variables
+multiplied together -- resulting in a non-convex objective. The trick is to re-
+parameterize the decision variables, and write the feedback in the form:
+                                                ~
+                                         u[n] = K n x 0 ,
+
+leading to
+                                              ~
+                               x[1] = Ax 0 + BK 0 x 0 ,
+                                              ~          ~
+                               x[2] = A(A + BK 0 )x 0 + BK 1 x 0
+                                              n−1
+                                                        ~
+                               x[n] = (A n + ∑ A n−i−1 BK i )x 0
+                                              i=0
+
+
+Now all of the decision variables, K i , appear linearly in the solution to x[n] and
+                                     ~
+therefore (convex) quadratically in the objective.
+
+We still have an objective function that depends on x 0 , but we would like to find the
+optimal K i for all x 0 . To achieve this let us evaluate the optimality conditions of this
+          ~
+least squares problem, starting by taking the gradient of the objective with respect
+to K i , which is:
+   ~
+
+                         N−1                                   N−1
+                 ~
+       x 0 x T0 (K Ti (R + ∑ B T (A m−i−1 ) T QA m−i−1 B) + ∑ (A m ) T QA m−i−1 B).
+                        m=i+1                                 m=i+1
+We can satisfy this optimality condition for all x 0 by solving the linear matrix
+equation:
+                   N−1                                         N−1
+         ~
+         K Ti (R + ∑ B T (A m−i−1 ) T QA m−i−1 B) + ∑ (A m ) T QA m−i−1 B = 0.
+                   m=i+1                                       m=i+1
+
+
+We can always solve for K i since it's multiplied by a (symmetric) positive definite
+                          ~
+matrix (it is the sum of a positive definite matrix and many positive semi-definite
+matrices), which is always invertible.
+
+If you need to recover the original K i parameters, you can extract them recursively
+with
+                       ~
+                       K0 = K0 ,
+                                      n−1
+                       ~
+                       K n = K n ∏(A + BK i ),             0 < n ≤ N − 1.
+                                      i=0
+
+But often this is not actually necessary. In some applications it's enough to know
+the performance cost under LQR control, or to handle the response to disturbances
+explicitly with the disturbance-based feedback (which I've already promised for the
+robust control chapter). After all, the problem formulation that we've written here,
+which makes no mention of disturbances, assumes the model is perfect and the
+controls K n x 0 are just as suitable for deployment as K n x[n].
+          ~
+
+"System-Level Synthesis" (SLS) is the name for an important and slightly different
+approach, where one optimizes the closed-loop response directly[5]. Although SLS is
+a very general tool, for the particular formulation we are considering here it reduces
+to creating additional decision variables Φ i , such at that
+
+                                            x[n] = Φ n x[0],
+
+and writing the optimization above as
+                                  N−1
+                                                      ~     ~
+                           min ∑ x T [0] (Φ Tn QΦ n + K Tn RK n )x[0],
+                           ~
+                           K ∗ ,Φ ∗ n=0
+                                                                   ~
+                           subject to       ∀n,    Φ n+1 = AΦ n + BK n .
+
+Once again, the algorithms presented here are not as efficient as solving the Riccati
+equation if we only want the solution to the simple case, but they become very
+powerful if we want to combine the LQR synthesis with other objectives/constraints.
+For instance, if we want to add some sparsity constraints (e.g. enforcing that some
+elements of K i are zero), then we could solve the quadratic optimization subject to
+             ~
+linear equality constraints [6].
+
+
+8.3.7 Minimum-time LQR
+
+Coming soon. The basic result can be found in [7], and some robotics applications
+in, for instance, [8, 9]. For discrete-time systems, [10] provides a new computational
+approach.
+
+
+8.3.8 Parameterized Riccati Equations
+
+When we are designing LQR controllers based on a linearization (around some
+operating state or trajectory) of a nonlinear system, then it is interesting to ask: how
+does the LQR solution change as you change the nominal point (or trajectory)? If the
+nonlinear dynamics are smooth, does the solution also change smoothly?
+
+The answer is yes -- the Riccati solution does change smoothly, and its local variation
+can be obtained with a little bit of work by taking Taylor approximation of the A and
+B matrices [11].
+
+
+8.4 EXERCISES
+
+Exercise 8.1 (LQR on a Drake Diagram)
+ To help you get a little more familiar with Drake, the exercise in will step
+ you through the process of building a Drake Diagram, and designing an LQR
+ controller for it. Systems and Diagrams are the way we write modular code
+ describing dynamical systems, and implementing an algorithm like LQR against
+ the System abstraction becomes very powerful.
+
+
+
+
+8.5 NOTES
+
+8.5.1 Finite-horizon LQR derivation (general form)
+
+For completeness, I've included here the derivation for continuous-time finite-
+horizon LQR with all of the bells and whistles.
+
+Consider an time-varying affine (approximation of a) continuous-time dynamical
+system in state-space form:
+
+                                              ẋ = A(t)x + B(t)u + c(t),
+
+and a running cost function in the general quadratic form:
+                                               T                    T
+                         ℓ(t, x, u) = [x] Q(t) [x] + [u] R(t) [u] + 2x T N(t)u,
+                                         1          1        1       1
+                                 Q xx (t) q x (t)                         R (t) r u (t)
+  ∀t ∈ [t 0 , t f ],   Q(t) = [                  ], Q xx (t) ⪰ 0, R(t) = [ uu              ], R uu (t) ≻ 0.
+                                   T
+                                 q x (t) q 0 (t)                          r Tu (t) r 0 (t)
+
+Observe that our LQR "optimal tracking" derivation fits in this form, as we can
+always write
+
+    (x − x d (t)) T Q t (x − x d (t)) + (u − u d (t)) T R t (u − u d (t)) + 2(x − x d (t)) T N t (u − u d (t)),
+
+by taking
+
+                       Q xx = Q t ,     q x = −Q t x d − N t u d , q 0 = x Td Q t x d + 2x Td N t u d ,
+                       R uu = R t ,     r u = −R t u d − N Tt x d , r 0 = u Td R t u d , N = N t .
+
+Of course, we can also add a quadratic final cost with Q f . Let's search for a positive
+quadratic, time-varying cost-to-go function of the form:
+                                          T
+                                                                 S (t)         s x (t)
+                        J(t, x) = [x] S(t) [x],          S(t) = [ xx                   ], S xx (t) ≻ 0,
+                                   1        1                    s Tx (t)      s 0 (t)
+                                                                           T
+                                      ∂J                           ∂J
+                                         = 2x T S xx + 2s Tx ,        = [x] S˙ [x].
+                                      ∂x                           ∂t    1      1
+
+Writing out the HJB:
+
+                                                ∂J                          ∂J
+                            min [ℓ(x, u) +         [A(t)x + B(t)u + c(t)] +    ] = 0,
+                             u                  ∂x                          ∂t
+
+we can find the minimizing u with
+                      ∂
+                        = 2u T R uu + 2r Tu + 2x T N + (2x T S xx + 2s Tx )B = 0
+                     ∂u
+                                         T
+                            N + S xx B
+               u ∗ = −R −1
+                        uu [           ] [x] = −K(t) [x] = −K x (t)x − k 0 (t).
+                              T    T      1           1
+                             ru + sx B
+
+Inserting this back into the HJB gives us the updated Riccati differential equation.
+Since this must hold for all x, we can collect the quadratic, linear, and offset terms
+and set them each individually equal to zero, yielding:
+
+                 ˙ xx =Q xx − (N + S xx B)R −1
+                −S                                               T                T
+                                                 uu (N + S xx B) + S xx A + A S xx ,
+                 −ṡ x =q x − (N + S xx B)R −1             T         T
+                                              uu (r u + B s x ) + A s x + S xx c,
+                                            T     T −1           T
+                 −ṡ 0 =q 0 + r 0 − (r u + B s x ) R uu (r u + B s x ) + 2s Tx c,
+
+with the final conditions S(t f ) = Q f .
+
+In the discrete-time version, we have...
+
+Phew! Numerical solutions to these equations can be obtained by calling the
+FiniteHorizonLinearQuadraticRegulator methods in DRAKE. May you never have
+to type them in and unit test them yourself.
+
+
+REFERENCES
+     1. Michael Posa and Scott Kuindersma and Russ Tedrake, "Optimization and
+        stabilization of trajectories for constrained dynamical systems",
+        Proceedings of the International Conference on Robotics and Automation
+        (ICRA) , pp. 1366-1373, May, 2016. [ link ]
+
+     2. Volker Mehrmann, "The autonomous linear quadratic control problem:
+        theory and numerical solution", Springer , no. 163, 1991.
+
+     3. J. Lofberg, "Approximations of closed-loop minimax {MPC}", 42nd {IEEE}
+        {International} {Conference} on {Decision} and {Control} ({IEEE} {Cat}.
+        {No}.03CH37475) , vol. 2, pp. 1438--1442 Vol.2, Dec, 2003.
+
+     4. Sadra Sadraddini and Russ Tedrake, "Robust Output Feedback Control
+        with Guaranteed Constraint Satisfaction", In the Proceedings of 23rd ACM
+        International Conference on Hybrid Systems: Computation and Control , pp.
+        12, April, 2020. [ link ]
+
+     5. James Anderson and John C. Doyle and Steven Low and Nikolai Matni,
+        "System {Level} {Synthesis}", arXiv:1904.01634 [cs, math], apr, 2019.
+
+     6. Yuh-Shyang Wang and Nikolai Matni and John C. Doyle, "Localized {LQR}
+        {Optimal} {Control}", arXiv:1409.6404 [cs, math], September, 2014.
+
+     7. E.I. Verriest and F.L. Lewis, "On the Linear Quadratic Minimum-Time
+        Problem", IEEE Transactions on Automatic Control, vol. 36, no. 7, pp.
+        859-863, July, 1991.
+
+     8. Elena Glassman and Russ Tedrake, "A Quadratic Regulator-Based Heuristic
+        for Rapidly Exploring State Space", Under review, 2010. [ link ]
+
+     9. Sikang Liu and Nikolay Atanasov and Kartik Mohta and Vijay Kumar,
+        "Search-based motion planning for quadrotors using linear quadratic
+        minimum time control", 2017 IEEE/RSJ International Conference on
+        Intelligent Robots and Systems (IROS) , pp. 2872-2879, Sep., 2017.
+
+    10. Tobia Marcucci and Jack Umenberger and Pablo A. Parrilo and Russ
+        Tedrake, "Shortest Paths in Graphs of Convex Sets", arXiv preprint, 2023.
+        [ link ]
+   11. Anirudha Majumdar and Mark Tobenkin and Russ Tedrake, "Algebraic
+       Verification for Parameterized Motion Planning Libraries", Proceedings of
+       the 2012 American Control Conference (ACC) , pp. 8, June, 2012. [ link ]
+
+
+Previous Chapter               Table of contents                  Next Chapter
+Accessibility                                             © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for         Walking,      Running,         Swimming,     Flying,     and
+Manipulation
+
+Russ Tedrake
+
+                                                   © Russ Tedrake, 2024
+                                                Last modified 2024-3-24.
+             How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                  Table of contents                    Next Chapter
+
+
+

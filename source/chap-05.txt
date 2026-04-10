@@ -1,0 +1,585 @@
+CHAPTER 5
+Highly-articulated                                           Legged
+Robots
+The passive dynamic walkers and hopping robots described in the last chapter
+capture the fundamental dynamics of legged locomotion -- dynamics which are
+fundamentally nonlinear and punctuated by impulsive events due to making and
+breaking contact with the environment. But if you start reading the literature on
+humanoid robots, or many-legged robots like quadrupeds, then you will find a quite
+different set of ideas taking center stage: ideas like the "zero-moment point" and
+footstep planning. The goal of this chapter is to penetrate that world.
+
+Perhaps one of the most surprising thing about the world of complex (highly-
+articulated) legged robots is the dominant use of simple models for estimation,
+planning, and control. These abstractions become valuable when you have enough
+degrees of freedom to move your feet independently (to an extent) from how you
+move your body.
+
+Since our robots are getting more complicated, I'm going to need a bit stronger
+notation. In Drake we use monogram notation and define its spatial algebra here for
+kinematics, differential kinematics (velocities) and here for force.
+
+
+5.1 A THOUGHT EXPERIMENT
+Let's start the discussion with a model that might seem quite far from the world of
+legged robots, but I think it's a very useful way to think about the problem.
+5.1.1 A spacecraft model
+
+
+                  f B1                           ⯑
+
+
+
+
+                                       (x, z)             m, I
+                                                                           g
+                                                         B
+
+                            f B2
+                                                f B3
+Imagine you have a flying vehicle modeled as a single rigid body in a gravity field
+with some number of force "thrusters" attached. We'll describe the pose of the body
+in the world frame, W X B , parameterized by its position (x, z) and orientation θ, and
+take the center of mass to be at the origin of this body frame. The vector from
+the center of mass to thruster i in the world frame is given by B p B   W , yielding the
+                                                                         i
+
+
+equations of motion:
+                                             Bi
+                                   mẍ = ∑ f W x
+                                                 ,
+                                          i
+                                             Bi
+                                   mz̈ = ∑ f W z
+                                                 − mg,
+                                          i
+
+                                    I θ¨ = ∑ [ B p B i  Bi
+                                                   W × fW ] ,
+                                                           y
+                                          i
+
+
+where I've used f WBi
+                    x
+                      to represent the x-component of the force applied to B at
+the location of thruster i, expressed in the world frame, and we take the y-axis
+component of the cross product on the last line.
+
+Our goal is to move the spacecraft to a desired position/orientation and to keep
+it there. If we take the inputs to be f W        Bi
+                                                    , then the dynamics are affine (linear
+plus a constant term). As such, we can stabilize a stabilizable fixed point using a
+change of coordinates plus LQR or even plan/track a desired trajectory using time-
+varying LQR. If I were to add additional linear constraints, for instance constraining
+          Bi
+f min ≤ f W  ≤ f max , then I can still use linear model-predictive control (MPC) to plan
+and stabilize a desired motion. By most accounts, this is a relatively easy control
+problem. (Note that it would be considerably harder if my control input or input
+constraints depend on the orientation, θ, but we don't need that here yet).
+
+Now imagine that you have just a small number of thrusters (let's say two) each
+with severe input constraints. To make things more interesting, let us say that you're
+allowed to move the thrusters, so B v Bi = dt    p becomes an additional control input,
+                                              d B Bi
+
+but with some important limitations: you have to turn the thrusters off when they
+are moving (e.g. f Bi B
+                      W j v W j = 0) and there is a limit to how quickly you can move
+                            Bi
+
+the thrusters | B v B
+                    W j | ≤ v max . This problem is now a lot more difficult, due especially
+                      i
+
+
+to the fact that constraints of the form xy = 0 are non-convex (the red area in the
+illustration below represents the feasible set for x ≥ 0, y ≥ 0).
+
+
+
+
+I find this a very useful thought exercise; somehow our controller needs to make
+an effectively discrete decision to turn off a thruster and move it. The framework
+of optimal control should support this - you are sacrificing a short-term loss of
+control authority for the long-term benefit of having the thruster positioned where
+you would like, but we haven't developed tools yet that deal well with this discrete
+plus continuous decision making. We'll need to address that here.
+
+Unfortunately, although the problem is already difficult, we need a few more
+constraints to make it relevant for legged robots. Now let's say additionally, that the
+thrusters can only be turned on in certain locations, as cartooned here:
+
+
+               f B1
+                                        ⯑
+
+
+
+
+                               (x, z)       m, I          g
+
+
+                                            B
+
+
+                       f B2
+                                    f B3
+  Figure 5.2 - What if we can only apply thrust when the thrusters are in a certain
+                                  (world) position?
+
+Even if the individual regions are convex, the union of these regions need not form
+a convex set. Furthermore, these locations are often expressed in the world frame,
+not the robot frame, e.g.
+
+                                        A W pR i
+                                             W ≤ b.
+
+
+
+5.1.2 Robots with (massless) legs
+
+In my view, the spacecraft with thrusters problem above is a central component
+of the walking problem. If we consider a walking robot as our single rigid body,
+B, with massless legs, then the feet are exactly like movable thrusters. As above,
+they are highly constrained - they can only produce force when they are touching
+the ground, and (typically) they can only produce forces in certain directions, for
+instance as described by a "friction cone" (you can push on the ground but not pull
+on the ground, and with Coulomb friction the forces tangential to the ground must
+be smaller than the forces normal to the ground, as described by a coefficient of
+friction, e.g. f CBzi ≥ 0, |f CBxi | < μf CBzi ) where C is the contact frame.
+The constraints on where you can put your feet / thrusters will depend on the
+kinematics of your leg, and the speed at which you can move them will depend on
+the full dynamics of the leg -- these are difficult constraints to deal with. But the
+actual dynamics of the rigid body, B, are actually still affine, and still simple!
+
+
+5.2 CENTROIDAL DYNAMICS
+It turns out the specific equations that we used in our thought experiment aren't
+restricted to a single body and massless legs. If we simply repurpose the coordinates
+x, z to describe the location of the center of mass (CoM) of the entire robot (not
+just the center of mass of a single body, B), and m to represent the entire mass of
+the robot, then the first two equations remain unchanged. The center of mass is a
+configuration dependent point, and does not have an orientation, but one important
+generalization of the orientation dynamics is given by the centroidal momentum
+matrix, A(q), where A(q)q̇ captures the linear and angular momentum of the robot
+around the center of mass [1]. Note that the center of mass dynamics are still affine
+-- even for a big complicated humanoid -- but the centroidal momentum dynamics
+are nonlinear.
+
+
+5.2.1 Impact dynamics
+
+In the previous chapter we devoted relatively a lot of attention to dynamics of
+impact, characterized for instance by a guard that resets dynamics in a hybrid
+dynamical system. In those models we used impulsive ground-reaction forces (these
+forces are instantaneously infinite, but doing finite work) in order to explain the
+discontinuous change in velocity required to avoid penetration with the ground. This
+story can be extended naturally to the dynamics of the center of mass.
+
+For an articulated robot, though, there are a number of possible strategies for the
+legs which can affect the dynamics of the center of mass. For example, if the robot
+hits the ground with a stiff leg like the rimless wheel, then the angular momentum
+about the point of collision will be conserved, but any momentum going into the
+ground will be lost. However, if the robot has a spring leg and a massless toe like the
+SLIP model, then no energy need be lost.
+
+One strategy that many highly-articulated legged robots use is to keep their center
+of mass at a constant velocity,
+
+                                  ż = c   ⇒   z̈ = 0,
+
+and minimize their angular momentum about the center of mass (here θ¨ = 0). Using
+this strategy, if the swinging foot lands roughly below the center of mass, then even
+with a stiff leg there is no energy dissipated in the collision - all of the momentum is
+conserved. This often (but does not always) justify ignoring the impacts in the center
+of mass dynamics of the system.
+
+
+5.2.2 The special case of flat terrain
+
+While not the only important case, it is extremely common for our robots to be
+walking over flat, or nearly flat terrain. In this situation, even if the robot is touching
+the ground in a number of places (e.g., two heels and two toes), the constraints on
+the center of mass dynamics can be summarized very efficiently.
+
+
+
+
+       Figure 5.4 - External forces acting on a robot pushing on a flat ground
+
+First, on flat terrain f W
+                         Bi
+                           z
+                             represents the force that is normal to the surface at contact
+point i. If we assume that the robot can only push on the ground (and not pull), then
+this implies
+                                  Bi           Bi
+                            ∀i, f W z
+                                      ≥ 0 ⇒ ∑ fW z
+                                                   ≥ 0 ⇒ z̈ ≥ −g.
+                                               i
+
+In other words, if I cannot pull on the ground, then my center of mass cannot
+accelerate towards the ground faster than gravity.
+
+Furthermore, if we use a Coulomb model of friction on the ground, with friction
+coefficient μ, then
+                        Bi         Bi         Bi           Bi
+                 ∀i, |f W x
+                            | ≤ μf W z
+                                       ⇒ ∑ |f W x
+                                                  | ≤ μ ∑ fW z
+                                                               ⇒ |ẍ| ≤ μ(z̈ + g).
+                                        i               i
+
+For instance, if I keep my center of mass height at a constant velocity, then z̈ = 0 and
+|ẍ| ≤ μg; this is a nice reminder of just how important friction is if you want to be able
+to move around in the world.
+
+Even better, let us define the "center of pressure" (CoP) as the point on the ground
+where
+
+                                               ∑i W pB i  Bi
+                                                     Wx f Wz
+                                     x cop =           Bi
+                                                               ,
+                                                   ∑i fW z
+
+
+
+and since all W p B
+                  W z are equal on flat terrain, z cop is just the height of the terrain. It
+                    i
+
+
+turns out that the center of pressure is a "zero-moment point" (ZMP) -- a property
+that we will demonstrate below -- and moment-balance equation gives us a very
+important relationship between the location of the CoP and the dynamics of the
+CoM:
+
+                                                                     ¨
+                          (mz̈ + mg)(x cop − x) = (z cop − z)mẍ − I θ.                  (1)
+
+If we use the strategy proposed above for ignoring collision dynamics, z̈ = θ¨ = 0, and
+the result is the famous "ZMP equations":
+
+                                                  (x − x cop )
+                                         ẍ = g                .                               (2)
+                                                  (z − z cop )
+
+So the location of the center of pressure completely determines the acceleration of
+the center of mass, and vice versa! What's more, when z − z cop is a constant (the
+center of mass remains at a constant height relative to the ground) or following a
+predetermined schedule, the remaining relationship is affine -- a property that we
+can exploit in a number of ways.
+
+As an example, we can easily relate constraints on the CoP to constraints on ẍ. It is
+easy to verify from the definition that the CoP must live inside the convex hull of the
+ground contact points. Therefore, if we use the z̈ = θ¨ = 0 strategy, then this directly
+implies strict bounds on the possible accelerations of the center of mass given the
+locations of the ground contacts.
+
+An aside: the zero-moment point derivation
+The zero-moment point (ZMP) is discussed very frequently in the current literature
+on legged robots. It also has an unfortunate tendency to be surrounded by some
+confusion; a number of people have defined the ZMP is slightly different ways (see
+e.g. [2] for a summary). Therefore, it makes sense to provide a simple derivation
+here.
+
+First let us recall that for rigid body systems I can always summarize the
+contributions from many external forces as a single wrench (force and torque) on the
+object -- this is simply because the F i terms enter our equations of motion linearly.
+Specifically, the position p A of an arbitrary point A:
+
+
+
+
+                             f Anet                                            m, I
+                                                                   (x, z)
+
+                 A
+                                                                              B
+                           ⯑A net
+
+
+I can re-write the equations of motion as
+                                Bi      A
+                      mẍ = ∑ f W x
+                                    = f net,W x
+                                                ,
+                              i
+                                Bi           A
+                      mz̈ = ∑ f W z
+                                    − mg = f net,W z
+                                                     − mg,
+                              i
+
+                       I θ¨ = ∑ [ B p B i   Bi     B A      A             A
+                                      W × f W ] = [ p W × f net,W ] y + τ net,W ,
+                                                  y
+                              i
+
+where f net
+        A
+            = ∑ i f Bi and the value of τ net
+                                          A
+                                              depends on the position, p A . For some
+choices of p , we can make τ net = 0. We'll call these points ZMP, for which we have
+            A                 A
+
+
+                                                                              B Bi     Bi
+           [ B p ZMP
+                 W
+                         ZMP
+                     × f net,W ] y = B p ZMP   ZMP      B ZMP ZMP
+                                         W z f net,W x − p W x f net,W z = ∑ [ p W × f W ] ,   (3)
+                                                                                          y
+                                                                        i
+we can see that whenever we have ground reaction forces (f net,WZMP
+                                                                    z
+                                                                      ≠ 0) there is an
+entire line of solutions, p Wx = a p Wz + b, including one that will intercept the
+                         B ZMP       B ZMP
+
+terrain. For walking robots, it is this point on the ground from which the external
+wrench can be described by a single force vector (and no moment) that is the famous
+"zero-moment point" (ZMP).
+
+We can rewrite the equations of motion in terms of the ZMP. Substituting the
+equations of motion into equation 3, to replace the individual terms of f net
+                                                                          ZMP
+                                                                              , we have
+
+                               B ZMP
+                                p Wz mẍ − B p ZMP                ¨
+                                               W x (mz̈ + mg) = I θ.
+
+But this is precisely the equation 1 presented above.
+
+Furthermore, since
+
+                      ∑ [B pB i   Bi       B Bi Bi       B Bi Bi
+                            W × f W ] = ∑ ( p W z f W x − p W x f W z ),
+                                         y
+                       i                       i
+
+and for flat terrain we have
+
+                       ∑ B pB i   Bi   B ZMP      Bi   B ZMP ZMP
+                            W z f W x = p W z ∑ f W x = p W z f net,W x ,
+                           i                       i
+
+then we can see that this ZMP is exactly the CoP:
+
+                                     B ZMP
+                                               ∑i B pB i  Bi
+                                                     Wx f Wz
+                                      p Wx =           Bi
+                                                               .
+                                                   ∑i fW z
+
+
+
+In three dimensions, we solve for the point on the ground where τ net,W
+                                                                  ZMP
+                                                                        y
+                                                                              ZMP
+                                                                          = τ net,W x
+                                                                                      = 0,
+but allow τ net,W
+            ZMP
+                  z
+                    ≠ 0 to extract the analogous equations in the y-axis:
+
+                               B ZMP
+                                p Wz mÿ − B p ZMP                ¨
+                                               W y (mz̈ + mg) = I θ.
+
+
+
+5.3 ZMP-BASED PLANNING
+Understanding the relationship between the center of pressure and the center of
+mass motion gives us a number of important tools for planning motions of our
+complex robots. I'll describe one of the most common pipeline for planning these
+motions, which decomposes the problem into:
+
+     1. planning the footstep (or more generally the contact) positions, then
+     2. planning the motion of the center of mass, and finally
+     3. calculating the individual joint motions to realize the desired center of mass
+        and footstep trajectories
+
+This pipeline started with the famous ZMP walkers (like Honda's ASIMO), with a
+focus on walking on flat terrain, but many of the concepts generalize naturally to 3D
+and more general robot motion.
+
+Most notable here is the decision to separate the complicated planning problem into
+a sequence of simpler planning problems. Of course, one pays some price for the
+decomposition -- footstep plans tend to be conservative and kinematic because they
+do not reason directly about the dynamics of the robot. And the centroidal planning
+cannot accurately account for joint-level constraints, such as joint-position limits
+or effort limits. But these approximations enable dramatically simpler planning
+solutions.
+
+
+5.3.1 Heuristic footstep planning
+
+Coming soon. For a description of our approach with Atlas, see [3, 4].
+5.3.2 Planning trajectories for the center of mass
+
+The ZMP "Stability" Metric
+
+
+
+
+5.3.3 From a CoM plan to a whole-body plan
+
+5.4 WHOLE-BODY CONTROL
+Coming soon. See, for instance, [5, 4].
+
+
+5.5 FOOTSTEP PLANNING AND PUSH RECOVERY
+Coming soon. See, for instance, [3, 4]. For nice geometric insights on push recovery,
+see [6].
+
+
+5.6 BEYOND ZMP PLANNING
+Coming soon. See, for instance, [7, 4].
+
+
+ Example 5.1 (LittleDog gait optimization)
+
+
+5.7 EXERCISES
+
+Exercise 5.1           (Footstep          Planning       via     Mixed-Integer
+Optimization)
+ In this exercise we implement a simplified version of the footstep planning
+ method proposed in [3]. You will find all the details . Your goal is to code most of
+ the components of the mixed-integer program at the core of the footstep planner:
+
+      a. The constraint that limits the maximum step length.
+      b. The constraint for which a foot cannot be in two stepping stones at the
+         same time.
+      c. The constraint that assigns each foot to a stepping stone, for each step
+         of the robot.
+      d. The objective function that minimizes the sum of the squares of the step
+         lengths.
+
+
+
+Exercise 5.2 (Understanding the zero moment point)
+
+
+
+
+     Figure 5.7 - External forces acting on a robot pushing on a flat ground
+ Consider an abstracted legged robot. The foot and the leg are assumed to be
+ massless. Suppose there is no actuator at the pin joint P
+
+     a. Is the system stable at θ = π/2 + 10 −3 ?
+     b. Compute the zero moment point on the ground as a function of θ and the
+        constants m, h, g, l, L 1 , L 2 (if needed).
+     c.         i. For what value of θ does the ZMP reach the toe T ?
+               ii. For what value of θ does the heel H of the robot begin to lift?
+     d. Suppose now that there is an actuator at the ankle with a controller
+        capable of perfectly cancelling the torque around P due to gravity so
+        θ¨ = 0. What value of θ can you achieve without falling down? Express
+        your answer in terms of the constants m, h, l, L 1 , L 2 (if needed).
+     e. Suppose you are designing a foot that maximizes the postures you can
+        assume without falling down. Suppose we can apply a torque at the
+        ankle without torque limits.
+                i. Would you want a taller or flatter foot?
+               ii. Would you want a longer or shorter foot?
+              iii. Where would you put the ankle with respect to the heel and
+                 toe?
+      f. Suppose you are designing a robot designed to only walk forward.
+         Suppose we can apply a torque at the ankle without torque limits.
+              i. Explain the trade offs in foot height.
+             ii. Explain the trade offs in the design of L 1 .
+            iii. Explain the trade offs in the design of L 2 .
+
+
+
+Exercise 5.3 (Footstep Planning via Graph of Convex Sets
+(GCS))
+ In this exercise we implement a simplified version of the footstep planning
+ problem formulated as a shortest path problem (SPP) in GCS (proposed in [8]).
+ Compared to the MIQP formulation seen in this exercise, the convex relaxation
+ problem using GCS reduces to a linear program (LP) -- it is much more
+ computationally efficient and consequently scales better. You will find all the
+ details in . Your goal is to code most of the components that transcribe the
+ planning task as a shortest path problem in GCS at the core of the footstep
+ planner:
+
+     a. Construct vertices of the GCS based on the stepping stones.
+     b. Construct valid edges of the GCS between vertices.
+     c. Add constraints associated with each edge that reflect the kinematic
+        constraints of the robot.
+     d. Add edge costs that reflect the optimization objective: minimizes the
+        total number of steps.
+
+
+
+
+5.8 REFERENCES
+    1. David E. Orin and Ambarish Goswami and Sung-Hee Lee, "Centroidal
+       dynamics of a humanoid robot", Autonomous Robots, no. September 2012,
+       pp. 1--16, jun, 2013.
+
+    2. A. Goswami, "Postural stability of biped robots and the foot rotation
+       indicator ({FRI}) point", International Journal of Robotics Research, vol. 18,
+       no. 6, 1999.
+
+    3. Robin Deits and Russ Tedrake, "Footstep Planning on Uneven Terrain with
+       Mixed-Integer Convex Optimization", Proceedings of the 2014 IEEE/RAS
+       International Conference on Humanoid Robots (Humanoids 2014) , 2014.
+       [ link ]
+
+    4. Scott Kuindersma and Robin Deits and Maurice Fallon and Andr\'{e}s
+       Valenzuela and Hongkai Dai and Frank Permenter and Twan Koolen and
+       Pat Marion and Russ Tedrake, "Optimization-based Locomotion Planning,
+       Estimation, and Control Design for the {A}tlas Humanoid Robot",
+       Autonomous Robots, vol. 40, no. 3, pp. 429--455, 2016. [ link ]
+
+    5. Scott Kuindersma and Frank Permenter and Russ Tedrake, "An Efficiently
+       Solvable Quadratic Program for Stabilizing Dynamic Locomotion",
+       Proceedings of the International Conference on Robotics and Automation ,
+       May, 2014. [ link ]
+
+    6. Twan Koolen and Tomas de Boer and John Rebula and Ambarish Goswami
+       and Jerry Pratt, "Capturability-based analysis and control of legged
+       locomotion, Part 1: Theory and application to three simple gait models", The
+       International Journal of Robotics Research, vol. 31, no. 9, pp. 1094-1113,
+       2012.
+    7. Hongkai Dai and Andr\'es Valenzuela and Russ Tedrake, "Whole-body
+       Motion Planning with Centroidal Dynamics and Full Kinematics", IEEE-RAS
+       International Conference on Humanoid Robots, 2014. [ link ]
+
+    8. Tobia Marcucci and Jack Umenberger and Pablo A. Parrilo and Russ
+       Tedrake, "Shortest Paths in Graphs of Convex Sets", arXiv preprint, 2023.
+       [ link ]
+
+
+Previous Chapter               Table of contents                  Next Chapter
+Accessibility                                             © Russ Tedrake, 2024
+UNDERACTUATED ROBOTICS
+Algorithms for          Walking,        Running,         Swimming,           Flying,      and
+Manipulation
+
+Russ Tedrake
+
+                                                   © Russ Tedrake, 2024
+                                                Last modified 2024-3-24.
+             How to cite these notes, use annotations, and give feedback.
+
+Note: These are working notes used for a course being taught at MIT. They will
+be updated throughout the Spring 2024 semester. Lecture videos are available on
+YouTube.
+
+Previous Chapter                    Table of contents                             Next Chapter
+
+
+

@@ -1,0 +1,205 @@
+{
+  "per_chapter": [
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 1,
+        "title_en": "Fully-actuated vs Underactuated Systems",
+        "title_zh": "全驱动与欠驱动系统",
+        "start_line": 594,
+        "end_line": 1320
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 2,
+        "title_en": "The Simple Pendulum",
+        "title_zh": "简单摆",
+        "start_line": 1321,
+        "end_line": 1989
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 3,
+        "title_en": "Acrobots, Cart-Poles, and Quadrotors",
+        "title_zh": "杂技机器人、小车-摆杆与四旋翼",
+        "start_line": 1990,
+        "end_line": 3188
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 4,
+        "title_en": "Simple Models of Walking and Running",
+        "title_zh": "行走与奔跑的简单模型",
+        "start_line": 3189,
+        "end_line": 4179
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 5,
+        "title_en": "Highly-articulated Legged Robots",
+        "title_zh": "高自由度腿式机器人",
+        "start_line": 4180,
+        "end_line": 4764
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 6,
+        "title_en": "Model Systems with Stochasticity",
+        "title_zh": "随机性模型系统",
+        "start_line": 4765,
+        "end_line": 5185
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 7,
+        "title_en": "Dynamic Programming",
+        "title_zh": "动态规划",
+        "start_line": 5186,
+        "end_line": 6526
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 8,
+        "title_en": "Linear Quadratic Regulators",
+        "title_zh": "线性二次调节器",
+        "start_line": 6527,
+        "end_line": 7474
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 9,
+        "title_en": "Lyapunov Analysis",
+        "title_zh": "李雅普诺夫分析",
+        "start_line": 7475,
+        "end_line": 9771
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 10,
+        "title_en": "Trajectory Optimization",
+        "title_zh": "轨迹优化",
+        "start_line": 9772,
+        "end_line": 11297
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 11,
+        "title_en": "Policy Search",
+        "title_zh": "策略搜索",
+        "start_line": 11298,
+        "end_line": 11797
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 12,
+        "title_en": "Motion Planning as Search",
+        "title_zh": "作为搜索的运动规划",
+        "start_line": 11798,
+        "end_line": 12050
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 13,
+        "title_en": "Feedback Motion Planning",
+        "title_zh": "反馈运动规划",
+        "start_line": 12051,
+        "end_line": 12072
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 14,
+        "title_en": "Robust and Stochastic Control",
+        "title_zh": "鲁棒与随机控制",
+        "start_line": 12073,
+        "end_line": 12648
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 15,
+        "title_en": "Output Feedback (aka Pixels-to-Torques)",
+        "title_zh": "输出反馈（又名像素到力矩）",
+        "start_line": 12649,
+        "end_line": 12954
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 16,
+        "title_en": "Algorithms for Limit Cycles",
+        "title_zh": "极限环算法",
+        "start_line": 12955,
+        "end_line": 13397
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 17,
+        "title_en": "Planning and Control through Contact",
+        "title_zh": "接触中的规划与控制",
+        "start_line": 13398,
+        "end_line": 13805
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 18,
+        "title_en": "System Identification",
+        "title_zh": "系统辨识",
+        "start_line": 13806,
+        "end_line": 15202
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 19,
+        "title_en": "State Estimation",
+        "title_zh": "状态估计",
+        "start_line": 15203,
+        "end_line": 15230
+      }
+    },
+    {
+      "error": "missing source_file or tex_file",
+      "chapter": {
+        "id": 20,
+        "title_en": "Model-Free Policy Search",
+        "title_zh": "无模型策略搜索",
+        "start_line": 15231,
+        "end_line": 15876
+      }
+    }
+  ],
+  "pass": false
+}

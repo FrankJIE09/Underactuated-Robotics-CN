@@ -1,0 +1,806 @@
+\documentclass[UTF8,a4paper]{ctexart}
+
+% 基础宏包
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{bm}
+
+% 页面设置
+\geometry{left=2.5cm, right=2.5cm, top=2.5cm, bottom=2.5cm}
+
+% 超链接设置
+\hypersetup{colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue}
+
+% 定理环境
+\newtheorem{definition}{定义}[section]
+\newtheorem{theorem}{定理}[section]
+\newtheorem{example}{示例}[section]
+
+% 自定义命令
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\q}{\vect{q}}
+\newcommand{\x}{\vect{x}}
+\newcommand{\uvar}{\vect{u}}
+
+\title{第三章\quad 杂技机器人、小车-摆杆与四旋翼}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+欠驱动系统的控制研究中，大量工作都是在低维模型系统上完成的。这些模型系统在不引入真实世界实例中常见复杂性的前提下，捕捉了问题的本质。在本章中，我们将聚焦于两个最著名且研究最广泛的模型系统——杂技机器人（Acrobot）和小车-摆杆系统。在我们开发了一些工具之后，将会看到它们可以直接应用于其他模型系统；我们将使用四旋翼给出大量示例。所有这些系统都是显然欠驱动的，其执行器数量少于自由度数量。
+
+\section{杂技机器人}
+
+杂技机器人是一个在垂直平面内（克服重力）运动的平面双连杆机械臂，其肘部装有执行器，但肩部没有执行器。它最初在文献[1]中被详细描述。其配套系统——肩部装有执行器而肘部没有——被称为 Pendubot[2]。杂技机器人之所以得名，是因为它与单杠上的体操运动员（或杂技演员）相似，后者主要通过腰部（而非手腕）发力来控制自身运动。对于杂技机器人，最常见的控制任务是摆起任务，即系统必须使用肘部（或腰部）力矩将系统移动到垂直构型，然后进行平衡。
+
+\begin{figure}[htbp]
+\centering
+\fbox{\parbox{0.8\textwidth}{\centering 图 3.1 - 杂技机器人。\\点击此处观看实体杂技机器人摆起并平衡的演示。}}
+\caption{杂技机器人系统示意图}
+\end{figure}
+
+杂技机器人代表了欠驱动机器人中的主要挑战。为了摆起并平衡整个系统，控制器必须推理并利用驱动自由度与非驱动自由度之间的状态相关耦合。它也是一个重要的系统，因为正如我们将看到的，它与行走机器人的最简单模型之一非常相似。
+
+\subsection{运动方程}
+
+图 3.1 说明了我们的分析中使用的模型参数。$\theta_1$ 是肩关节角度，$\theta_2$ 是肘关节（相对）角度，我们使用 $\q = [\theta_1, \theta_2]^T$，$\x = [\q, \dot{\q}]^T$。零构型是两个连杆都指向正下方。转动惯量 $I_1, I_2$ 是相对于转轴的。任务目标是稳定不稳定的固定点 $\x = [\pi, 0, 0, 0]^T$。
+
+我们将使用拉格朗日方法推导杂技机器人的运动方程。每个连杆质心的位置 $\vect{p}_{c1}, \vect{p}_{c2}$ 由运动学给出：
+\begin{equation}
+\vect{p}_{c1} = \begin{bmatrix} l_{c1}s_1 \\ -l_{c1}c_1 \end{bmatrix}, \quad
+\vect{p}_{c2} = \begin{bmatrix} l_1s_1 + l_{c2}s_{1+2} \\ -l_1c_1 - l_{c2}c_{1+2} \end{bmatrix},
+\end{equation}
+其中 $s_1$ 是 $\sin(\theta_1)$ 的简写，$c_{1+2}$ 是 $\cos(\theta_1 + \theta_2)$ 的简写，以此类推。能量由下式给出：
+\begin{gather}
+T = T_1 + T_2, \quad T_1 = \frac{1}{2}I_1\dot{q}_1^2 \\
+T_2 = \frac{1}{2}(m_2l_1^2 + I_2 + 2m_2l_1l_{c2}c_2)\dot{q}_1^2 + \frac{1}{2}I_2\dot{q}_2^2 + (I_2 + m_2l_1l_{c2}c_2)\dot{q}_1\dot{q}_2 \\
+U = -m_1gl_{c1}c_1 - m_2g(l_1c_1 + l_{c2}c_{1+2})
+\end{gather}
+
+将这些量代入拉格朗日方程，得到运动方程：
+\begin{multline}
+(I_1 + I_2 + m_2l_1^2 + 2m_2l_1l_{c2}c_2)\ddot{q}_1 + (I_2 + m_2l_1l_{c2}c_2)\ddot{q}_2 \\
+- 2m_2l_1l_{c2}s_2\dot{q}_1\dot{q}_2 - m_2l_1l_{c2}s_2\dot{q}_2^2 + m_1gl_{c1}s_1 + m_2g(l_1s_1 + l_{c2}s_{1+2}) = 0
+\end{multline}
+\begin{equation}
+(I_2 + m_2l_1l_{c2}c_2)\ddot{q}_1 + I_2\ddot{q}_2 + m_2l_1l_{c2}s_2\dot{q}_1^2 + m_2gl_{c2}s_{1+2} = \tau
+\end{equation}
+
+以标准的机械手方程形式表示：
+\begin{equation*}
+\vect{M}(\q)\ddot{\q} + \vect{C}(\q, \dot{\q})\dot{\q} = \vect{\tau}_g(\q) + \vect{B}\uvar,
+\end{equation*}
+使用 $\q = [\theta_1, \theta_2]^T$，$\uvar = \tau$，我们有：
+\begin{gather}
+\vect{M}(\q) = \begin{bmatrix}
+I_1 + I_2 + m_2l_1^2 + 2m_2l_1l_{c2}c_2 & I_2 + m_2l_1l_{c2}c_2 \\
+I_2 + m_2l_1l_{c2}c_2 & I_2
+\end{bmatrix}, \\
+\vect{C}(\q, \dot{\q}) = \begin{bmatrix}
+-2m_2l_1l_{c2}s_2\dot{q}_2 & -m_2l_1l_{c2}s_2\dot{q}_2 \\
+m_2l_1l_{c2}s_2\dot{q}_1 & 0
+\end{bmatrix}, \\
+\vect{\tau}_g(\q) = \begin{bmatrix}
+-m_1gl_{c1}s_1 - m_2g(l_1s_1 + l_{c2}s_{1+2}) \\
+-m_2gl_{c2}s_{1+2}
+\end{bmatrix}, \quad
+\vect{B} = \begin{bmatrix} 0 \\ 1 \end{bmatrix}.
+\end{gather}
+
+\begin{example}[杂技机器人的动力学]
+你可以在 DRAKE 中使用以下代码实验杂技机器人的动力学：
+\end{example}
+
+\section{小车-摆杆系统}
+
+我们将在这里研究的另一个模型系统是小车-摆杆系统，其任务是利用小车上的水平力将单摆平衡在其不稳定平衡点附近。平衡小车-摆杆系统在许多控制学的入门课程中都有使用，包括 MIT 的 6.003 课程，因为它可以用简单的线性控制（例如极点配置）技术实现。在本章中，我们将考虑完整的摆起和平衡控制问题，这需要完整的非线性控制处理。
+
+\begin{figure}[htbp]
+\centering
+\fbox{\parbox{0.8\textwidth}{\centering 图 3.2 - 小车-摆杆系统。\\点击此处观看真实机器人演示。}}
+\caption{小车-摆杆系统示意图}
+\end{figure}
+
+图中显示了我们对系统的参数化。$x$ 是小车的水平位置，$\theta$ 是摆杆的逆时针角度（零位置为竖直下垂）。我们使用 $\q = [x, \theta]^T$，$\x = [\q, \dot{\q}]^T$。任务是稳定不稳定固定点 $\x = [0, \pi, 0, 0]^T$。
+
+\subsection{运动方程}
+
+系统的运动学由下式给出：
+\begin{equation}
+\vect{x}_1 = \begin{bmatrix} x \\ 0 \end{bmatrix}, \quad
+\vect{x}_2 = \begin{bmatrix} x + l\sin\theta \\ -l\cos\theta \end{bmatrix}.
+\end{equation}
+
+能量由下式给出：
+\begin{gather}
+T = \frac{1}{2}(m_c + m_p)\dot{x}^2 + m_p\dot{x}\dot{\theta}l\cos\theta + \frac{1}{2}m_pl^2\dot{\theta}^2 \\
+U = -m_pgl\cos\theta.
+\end{gather}
+
+拉格朗日方程得到运动方程：
+\begin{gather}
+(m_c + m_p)\ddot{x} + m_pl\ddot{\theta}\cos\theta - m_pl\dot{\theta}^2\sin\theta = f_x \\
+m_pl\ddot{x}\cos\theta + m_pl^2\ddot{\theta} + m_pgl\sin\theta = 0
+\end{gather}
+
+以标准的机械手方程形式：
+\begin{equation*}
+\vect{M}(\q)\ddot{\q} + \vect{C}(\q, \dot{\q})\dot{\q} = \vect{\tau}_g(\q) + \vect{B}\uvar,
+\end{equation*}
+使用 $\q = [x, \theta]^T$，$\uvar = f_x$，我们有：
+\begin{gather*}
+\vect{M}(\q) = \begin{bmatrix}
+m_c + m_p & m_pl\cos\theta \\
+m_pl\cos\theta & m_pl^2
+\end{bmatrix}, \quad
+\vect{C}(\q, \dot{\q}) = \begin{bmatrix}
+0 & -m_pl\dot{\theta}\sin\theta \\
+0 & 0
+\end{bmatrix}, \\
+\vect{\tau}_g(\q) = \begin{bmatrix} 0 \\ -m_pgl\sin\theta \end{bmatrix}, \quad
+\vect{B} = \begin{bmatrix} 1 \\ 0 \end{bmatrix}
+\end{gather*}
+
+在这种情况下，直接求解加速度特别容易：
+\begin{gather}
+\ddot{x} = \frac{1}{m_c + m_p\sin^2\theta}\left[f_x + m_p\sin\theta(l\dot{\theta}^2 + g\cos\theta)\right] \\
+\ddot{\theta} = \frac{1}{l(m_c + m_p\sin^2\theta)}\left[-f_x\cos\theta - m_pl\dot{\theta}^2\cos\theta\sin\theta - (m_c + m_p)g\sin\theta\right]
+\end{gather}
+
+在接下来的某些分析中，我们将通过任意将所有常数设为 1 来研究运动方程的形式，忽略细节：
+\begin{gather}
+2\ddot{x} + \ddot{\theta}\cos\theta - \dot{\theta}^2\sin\theta = f_x \\
+\ddot{x}\cos\theta + \ddot{\theta} + \sin\theta = 0.
+\end{gather}
+
+\begin{example}[小车-摆杆系统的动力学]
+你可以在 DRAKE 中使用以下代码实验小车-摆杆系统的动力学：
+\end{example}
+
+\section{四旋翼}
+
+在过去几年中，四旋翼变得非常流行——航模社区对外转子电机的改进使它们变得强大、轻便且价格低廉！它们足够强劲，可以携带有趣的载荷（例如用于测绘/拍摄环境的传感器），但又足够灵活，可以相对快速地移动。当四旋翼速度较高时，由于水平运动导致气流流过螺旋桨而产生的升力，或者当它们离地面足够近以受到显著地面效应影响时，就会出现最有趣的动力学特性，但我们这里不会尝试捕捉这些效应。
+
+当四旋翼革命开始发生时，我曾预测固定翼飞行器将很快被意识到更适合大多数应用。螺旋桨在产生推力方面几乎是最高效的——这使得四旋翼在悬停时非常高效——但为了在前飞时保持高效，你可能需要有翼型。机翼真的是个好主意！但我错了——四旋翼在商业无人机领域完全压倒了固定翼。也许只是因为它们更容易控制？我怀疑随着这个领域成熟，实现核心功能不再是主要障碍时，人们最终会再次开始担心效率问题（有点像我们现在考虑汽车效率一样）。
+
+\subsection{平面四旋翼}
+
+我们可以从一个极其简单的四旋翼模型开始，它被限制在平面上运动。在这种情况下，它实际上只需要两个螺旋桨，但称之为"双旋翼"就没有那种味道了。运动方程几乎是微不足道的，因为它只是一个单一的刚体，当然符合我们标准的机械手方程：
+\begin{gather}
+m\ddot{x} = -(u_1 + u_2)\sin\theta, \\
+m\ddot{y} = (u_1 + u_2)\cos\theta - mg, \\
+I\ddot{\theta} = r(u_1 - u_2).
+\end{gather}
+
+\begin{figure}[htbp]
+\centering
+\fbox{\parbox{0.8\textwidth}{\centering 图 3.3 - 平面四旋翼系统（我们在代码中也称其为"Quadrotor2D"，以便在目录列表中紧邻"Quadrotor"）。\\模型参数包括质量 $m$、转动惯量 $I$、以及从质心到螺旋桨基座的距离 $r$。}}
+\caption{平面四旋翼系统示意图}
+\end{figure}
+
+\subsection{完整 3D 四旋翼}
+
+3D 四旋翼的动力学遵循类似的方式。唯一的复杂性来自处理 3D 旋转。Drake 中 QuadrotorPlant 示例实现动力学的代码几乎与 LaTeX 推导一样易读。我们包含的这个模型最有趣的特性是旋转螺旋桨产生的力矩。有趣的是，如果没有这些力矩，系统在悬停构型附近线性化后实际上是不可控的。
+
+QuadrotorPlant 示例实现了简单模型。但你可能经常想为四旋翼模型添加额外特性。例如，你可能想添加碰撞动力学以实现在地面着陆或从障碍物反弹，或者你可能想添加一个摆杆到四旋翼上进行平衡，或者一个悬挂在底部的有效载荷。在这些情况下，与其手工实现方程，使用 Drake 的主物理引擎（在 MultibodyPlant 中）要方便得多。我们只需要手动将螺旋桨力接入 Diagram（因为螺旋桨目前还不是 URDF 或 SDF 支持的概念）。我在 notebook 中并排实现了两个版本。
+
+请注意，默认情况下，MultibodyPlant 中每个浮动体的方向由单位四元数表示。如果你试图使用四元数表示的状态对模型进行线性化，而不考虑单位范数约束，那么这个模型的线性化也是不可控的。为了暂时避免这个问题，我手动为模型添加了一个"roll-pitch-yaw"浮动基座。这保持了线性化的简单性，但会在"万向锁"处引入奇异性。我尽量避免在这些笔记中处理 3D 旋转，但我的操作笔记会更详细地涵盖 3D 旋转。
+
+\section{平衡控制}
+
+对于杂技机器人和小车-摆杆系统，我们将首先设计一个线性控制器，当系统从不稳定固定点附近开始时，可以平衡系统。为此，我们将围绕固定点对非线性方程进行线性化，检查这个线性系统的可控性，然后使用线性二次调节器（LQR）理论设计我们的反馈控制器。
+
+\subsection{机械手方程的线性化}
+
+尽管这两个模型系统的运动方程都相对易于处理，但前向动力学仍然涉及相当多的必须在任何线性化中考虑的非线性项。让我们考虑线性化由机械手方程描述的系统的一般问题。
+
+我们可以使用泰勒展开围绕固定点 $(\x^*, \uvar^*)$ 进行线性化：
+\begin{equation}
+\dot{\x} = \vect{f}(\x, \uvar) \approx \vect{f}(\x^*, \uvar^*) + \left[\frac{\partial \vect{f}}{\partial \x}\right]_{\x=\x^*, \uvar=\uvar^*}(\x - \x^*) + \left[\frac{\partial \vect{f}}{\partial \uvar}\right]_{\x=\x^*, \uvar=\uvar^*}(\uvar - \uvar^*)
+\end{equation}
+
+让我们考虑围绕（稳定或不稳定的）固定点线性化机械手方程的具体问题。在这种情况下，$\vect{f}(\x^*, \uvar^*)$ 为零，我们得到标准的线性状态空间形式：
+\begin{gather}
+\dot{\x} = \begin{bmatrix} \dot{\q} \\ \vect{M}^{-1}(\q)\left[\vect{\tau}_g(\q) + \vect{B}(\q)\uvar - \vect{C}(\q, \dot{\q})\dot{\q}\right] \end{bmatrix} \\
+\approx \vect{A}_{\text{lin}}(\x - \x^*) + \vect{B}_{\text{lin}}(\uvar - \uvar^*),
+\end{gather}
+其中 $\vect{A}_{\text{lin}}$ 和 $\vect{B}_{\text{lin}}$ 是常数矩阵。让我们定义 $\bar{\x} = \x - \x^*$，$\bar{\uvar} = \uvar - \uvar^*$，并写作
+\begin{equation*}
+\dot{\bar{\x}} = \vect{A}_{\text{lin}}\bar{\x} + \vect{B}_{\text{lin}}\bar{\uvar}.
+\end{equation*}
+
+围绕固定点评估泰勒展开得到以下非常简单的分块形式方程：
+\begin{gather}
+\vect{A}_{\text{lin}} = \begin{bmatrix}
+\vect{0} & \vect{I} \\
+\vect{M}^{-1}\frac{\partial \vect{\tau}_g}{\partial \q} + \sum_j \vect{M}^{-1}\frac{\partial \vect{B}}{\partial q_j}u_j & \vect{0}
+\end{bmatrix}_{\x=\x^*, \uvar=\uvar^*} \\
+\vect{B}_{\text{lin}} = \begin{bmatrix} \vect{0} \\ \vect{M}^{-1}\vect{B} \end{bmatrix}_{\x=\x^*, \uvar=\uvar^*}
+\end{gather}
+其中 $\vect{B}_j$ 是 $\vect{B}$ 的第 $j$ 列。注意涉及 $\frac{\partial \vect{M}^{-1}}{\partial q_i}$ 的项会消失，因为在固定点 $\vect{\tau}_g + \vect{B}\uvar - \vect{C}\dot{\q}$ 必须为零。所有 $\vect{C}\dot{\q}$ 导数也都消失，因为 $\dot{\q}^* = \vec{0}$，且当速度为零时向心力和离心力为零，所以任何包含 $\vect{C}$ 的项都会消失。在许多情况下，包括杂技机器人和小车-摆杆系统（但不包括四旋翼），矩阵 $\vect{B}(\q)$ 是常数，所以 $\frac{\partial \vect{B}}{\partial \q}$ 项也会消失。
+
+\begin{example}[杂技机器人的线性化]
+围绕（不稳定的）直立点线性化，我们有：
+\begin{equation}
+\left[\frac{\partial \vect{\tau}_g}{\partial \q}\right]_{\x=\x^*} = \begin{bmatrix}
+g(m_1l_{c1} + m_2l_1 + m_2l_{c2}) & m_2gl_{c2} \\
+m_2gl_{c2} & m_2gl_{c2}
+\end{bmatrix}
+\end{equation}
+从这些方程和杂技机器人方程的机械手形式可以直接得到线性动力学。
+\end{example}
+
+\begin{example}[小车-摆杆系统的线性化]
+围绕该系统的不稳定固定点线性化，我们有：
+\begin{equation}
+\left[\frac{\partial \vect{\tau}_g}{\partial \q}\right]_{\x=\x^*} = \begin{bmatrix}
+0 & 0 \\
+0 & m_pgl
+\end{bmatrix}
+\end{equation}
+同样，线性动力学很简单。
+\end{example}
+
+研究线性化系统的性质可以告诉我们一些关于非线性系统（局部）性质的信息。例如，具有严格稳定的线性化意味着非线性系统的局部指数稳定性[3]（定理 4.15）。值得注意的是，具有不稳定线性化也意味着系统局部不稳定，但如果线性化是边缘稳定的，则不能得出非线性系统是渐近稳定、稳定 i.s.L. 还是不稳定的结论（只能确定它不是指数稳定的）[4]。
+
+\subsection{线性系统的可控性}
+
+\begin{definition}[可控性]
+形如 $\dot{\x} = \vect{f}(\x, \uvar)$ 的控制系统称为可控的，如果可以构造一个无约束的输入信号 $\uvar(t), t \in [0, t_f]$，使系统在有限时间间隔 $0 < t < t_f$ 内从任意初始状态移动到任意最终状态[5]。
+\end{definition}
+
+对于线性系统 $\dot{\x} = \vect{A}\x + \vect{B}\uvar$，我们可以以闭式积分这个线性系统，因此可以推导出可控性的精确条件。特别是，对于线性系统，证明存在一个能将任何初始条件驱动到原点的控制输入就足够了。
+
+\textbf{特征值不重复的特殊情况}
+
+让我们首先检查一个特殊情况，虽然它作为通用工具有所欠缺，但可能有助于理解可控性的直观概念。让我们对系统矩阵 $\vect{A}$ 进行特征值分析，使得：
+\begin{equation*}
+\vect{A}\vect{v}_i = \lambda_i\vect{v}_i,
+\end{equation*}
+其中 $\lambda_i$ 是第 $i$ 个特征值，$\vect{v}_i$ 是对应的（右）特征向量。对于 $n \times n$ 矩阵 $\vect{A}$ 将有 $n$ 个特征值。将（列）特征向量收集到矩阵 $\vect{V}$ 中，将特征值收集到对角矩阵 $\vect{\Lambda}$ 中，我们有
+\begin{equation*}
+\vect{A}\vect{V} = \vect{V}\vect{\Lambda}.
+\end{equation*}
+这里是我们主要的假设：让我们假设这 $n$ 个特征值中的每一个都取不同的值（无重复）。有了这个假设，可以证明特征向量 $\vect{v}_i$ 形成了线性独立的基础集，因此 $\vect{V}^{-1}$ 是良定义的。
+
+我们可以通过定义模态坐标 $\vect{r}$ 继续线性系统的特征模态分析：
+\begin{equation*}
+\x = \vect{V}\vect{r}, \quad \text{或} \quad \vect{r} = \vect{V}^{-1}\x.
+\end{equation*}
+在模态坐标中，线性系统的动力学由下式给出
+\begin{equation*}
+\dot{\vect{r}} = \vect{V}^{-1}\vect{A}\vect{V}\vect{r} + \vect{V}^{-1}\vect{B}\uvar = \vect{\Lambda}\vect{r} + \vect{V}^{-1}\vect{B}\uvar.
+\end{equation*}
+
+这说明了模态分析的能力；在模态坐标中，动力学对角化，产生独立的线性方程：
+\begin{equation*}
+\dot{r}_i = \lambda_i r_i + \sum_j \beta_{ij}u_j, \quad \vect{\beta} = \vect{V}^{-1}\vect{B}.
+\end{equation*}
+
+现在可控性的概念变得清晰了。输入 $j$ 能够影响模态坐标 $i$ 中的动力学当且仅当 $\beta_{ij} \neq 0$。在特征值不重复的特殊情况下，对每个单独特征模态的控制足以（在有限时间内）调节所有特征模态[5]。因此，我们说系统是可控的当且仅当
+\begin{equation*}
+\forall i, \exists j \text{ 使得 } \beta_{ij} \neq 0.
+\end{equation*}
+
+\textbf{一般解}
+
+仅为了完整性而包含。点击展开详细信息。
+
+一个更一般的可控性问题的解，去除了我们对特征值的假设，可以通过检查线性方程的时域解来获得。该系统的解是
+\begin{equation*}
+\x(t) = e^{\vect{A}t}\x(0) + \int_0^t e^{\vect{A}(t-\tau)}\vect{B}\uvar(\tau)d\tau.
+\end{equation*}
+
+不失一般性，让我们考虑系统的最终状态为零。那么我们有：
+\begin{equation*}
+\x(0) = -\int_0^{t_f} e^{-\vect{A}\tau}\vect{B}\uvar(\tau)d\tau.
+\end{equation*}
+
+你可能想知道我们说的 $e^{\vect{A}t}$ 是什么意思；一个标量 raised 到矩阵的幂..？回想 $e^z$ 实际上是由一个收敛的无穷级数定义的：
+\begin{equation*}
+e^z = 1 + z + \frac{1}{2}z^2 + \frac{1}{6}z^3 + \ldots
+\end{equation*}
+记号 $e^{\vect{A}t}$ 使用相同的定义：
+\begin{equation*}
+e^{\vect{A}t} = \vect{I} + \vect{A}t + \frac{1}{2}(\vect{A}t)^2 + \frac{1}{6}(\vect{A}t)^3 + \ldots
+\end{equation*}
+
+不出所料，这有许多特殊形式。例如，如果 $\vect{A}$ 可对角化，$e^{\vect{A}t} = \vect{V}e^{\vect{\Lambda}t}\vect{V}^{-1}$，其中 $\vect{A} = \vect{V}\vect{\Lambda}\vect{V}^{-1}$ 是 $\vect{A}$ 的特征值分解[6]。我们这里将使用的特定形式是
+\begin{equation*}
+e^{-\vect{A}\tau} = \sum_{k=0}^{n-1} \alpha_k(\tau)\vect{A}^k.
+\end{equation*}
+
+这是一个特别令人惊讶的形式，因为上面的无穷级数由这个有限级数表示；推导使用了西尔维斯特定理[5], [7]。那么我们有，
+\begin{align*}
+\x(0) &= -\sum_{k=0}^{n-1} \vect{A}^k\vect{B} \int_0^{t_f} \alpha_k(\tau)\uvar(\tau)d\tau \\
+&= -\sum_{k=0}^{n-1} \vect{A}^k\vect{B}\vect{w}_k, \text{ 其中 } \vect{w}_k = \int_0^{t_f} \alpha_k(\tau)\uvar(\tau)d\tau \\
+&= -\begin{bmatrix} \vect{B} & \vect{A}\vect{B} & \vect{A}^2\vect{B} & \cdots & \vect{A}^{n-1}\vect{B} \end{bmatrix}_{n \times (nm)} \begin{bmatrix} \vect{w}_0 \\ \vect{w}_1 \\ \vect{w}_2 \\ \vdots \\ \vect{w}_{n-1} \end{bmatrix}
+\end{align*}
+
+包含向量 $\vect{B}, \vect{A}\vect{B}, \ldots \vect{A}^{n-1}\vect{B}$ 的矩阵称为可控性矩阵。为了使系统可控，对于每个初始条件 $\x(0)$ 我们必须能够找到相应的向量 $\vect{w}$。只有当可控性矩阵的行线性独立时这才可能。因此，可控性的条件是这个可控性矩阵是满秩的。在 DRAKE 中，你可以使用 ControllabilityMatrix 获取线性系统的可控性矩阵，或者直接使用 IsControllable 检查秩条件。
+
+注意，改变特征模态特征值的线性反馈不足以实现我们在有限时间内到达目标的目标。事实上，到达目标的开环控制很容易用终值 LQR 问题获得，且（对于 $\vect{R} = \vect{I}$）实际上是可控性格拉姆矩阵的简单函数[7]。
+
+\textbf{可控性与欠驱动}
+
+对杂技机器人和小车-摆杆系统可控性的分析揭示了，在直立位置附近线性化的动力学实际上是可控的。这意味着如果线性化系统从零状态开始偏离，可以在有限时间内返回到零状态。这可能会令人惊讶——毕竟这些系统是欠驱动的。例如，杂技机器人能够在没有肩部电机的情况下在直立位置平衡自己是令人惊讶和有趣的。
+
+这些模型系统的可控性展示了一个极其重要的观点：\textbf{欠驱动系统不一定是不可控系统}。欠驱动系统不能遵循任意轨迹，但这并不意味着它们不能到达状态空间中的任意点。然而，将系统放置到特定状态所需的轨迹可能是任意复杂的。
+
+这里呈现的可控性分析是针对线性时不变（LTI）系统的。对于线性时变（LTV）系统存在类似的分析。我们甚至会看到对非线性系统的扩展；虽然它通常会被称为"可达性"分析的代名词。
+
+\textbf{线性系统的可镇定性}
+
+与可控性密切相关的是可镇定性的概念。对于线性系统，可镇定性是一个严格弱于可控性的条件（一个系统可以是可镇定的但不是可控的，但反之则不行）。
+
+\begin{definition}[线性系统的可镇定性]
+形如 $\dot{\x} = \vect{A}\x + \vect{B}\uvar$ 的控制系统称为可镇定的，如果可以构造一个无约束的输入信号 $\uvar(t), t \in [0, \infty]$，使得
+\begin{equation*}
+\lim_{t \to \infty} \x(t) = \vect{0}.
+\end{equation*}
+\end{definition}
+
+可控性要求我们在有限时间内到达原点，可镇定性允许渐近收敛。本质上，如果不可控子空间是天然稳定的，系统仍然可以是可镇定的。
+
+有趣的是，对于非线性系统，可镇定性与可控性之间的关系要微妙得多。在一个著名的（有时被误引的）Roger Brockett 的结果中，指出非线性可控性不一定意味着可以通过可微控制策略实现可镇定性[8]。
+
+\subsection{LQR 反馈}
+
+可控性和可镇定性告诉我们存在到达固定点的轨迹，但没有告诉我们应该走哪条轨迹或什么控制输入会导致它发生。为什么不呢？可能有无限多个解。我们必须选择一个。
+
+线性系统中控制器设计的工具非常先进。特别是，正如我们在线性最优控制章节中描述的，只要愿意围绕操作点线性化系统并用二次代价函数定义最优性，就可以很容易地为像平衡这样的调节任务设计最优反馈控制器：
+\begin{equation}
+J(\x_0) = \int_0^{\infty} \left[\x^T(t)\vect{Q}\x(t) + \uvar^T(t)\vect{R}\uvar(t)\right]dt, \quad \x(0) = \x_0, \vect{Q} = \vect{Q}^T > 0, \vect{R} = \vect{R}^T > 0.
+\end{equation}
+
+用作
+\begin{equation*}
+\uvar(t) = -\vect{K}\x(t),
+\end{equation*}
+的线性反馈矩阵 $\vect{K}$ 就是所谓的最优线性二次调节器（LQR）。即使不理解详细的推导，我们也可以快速成为 LQR 的实践者。DRAKE 提供了函数
+\begin{equation*}
+\vect{K} = \text{LinearQuadraticRegulator}(\vect{A}, \vect{B}, \vect{Q}, \vect{R})
+\end{equation*}
+用于线性系统。它还提供了一个版本
+\begin{equation*}
+\text{controller} = \text{LinearQuadraticRegulator}(\text{system}, \text{context}, \vect{Q}, \vect{R})
+\end{equation*}
+它会为你围绕平衡点线性化系统并返回控制器（在原始坐标中）。因此，要使用 LQR，只需要定义对称正定代价矩阵 $\vect{Q}$ 和 $\vect{R}$。在最常见的形式中，$\vect{Q}$ 和 $\vect{R}$ 是正对角矩阵，其中元素 $Q_{ii}$ 惩罚状态变量 $x_i$ 相对于其他状态变量的相对误差，元素 $R_{ii}$ 惩罚 $u_i$ 中的动作。
+
+花一点时间欣赏这一点。如果线性化系统是可镇定的，那么对于任何（半正定）$\vect{Q}$ 和（正定）$\vect{R}$ 矩阵，LQR 都会给我们一个镇定控制器。如果系统不可镇定，LQR 会告诉我们不存在线性控制器。相当惊人！
+
+\begin{example}[杂技机器人和小车-摆杆的 LQR]
+花一分钟时间使用 LQR 控制器对杂技机器人和小车-摆杆进行实验。
+
+确保你花一分钟时间查看这些示例中运行的代码。你可以不同地设置 $\vect{Q}$ 和 $\vect{R}$ 矩阵来改善性能吗？
+\end{example}
+
+LQR 反馈的闭环响应仿真表明任务确实完成了——而且以令人印象深刻的方式完成。通常系统的状态必须剧烈地远离原点才能最终到达原点。进一步检查揭示了（线性化的）闭环动力学实际上是非最小相位的（杂技机器人有 3 个右半平面零点，小车-摆杆有 1 个）。
+
+\begin{example}[四旋翼的 LQR]
+如果在标称固定点（螺旋桨的非零推力平衡重力）附近线性化，LQR 基本上可以直接用于四旋翼。
+
+点击此处观看动画。
+\end{example}
+
+注意，虽然 LQR 对于线性化系统是最优的，但它不一定是最大化固定点吸引域的最佳线性控制解。鲁棒控制理论（例如[9]）明确考虑了线性化模型与非线性模型之间的差异，将产生在这方面优于我们 LQR 解的控制器。
+
+\section{部分反馈线性化}
+
+在介绍性章节中，我们指出欠驱动系统不能反馈等价于 $\ddot{\q} = \uvar$。虽然我们不能总是简化系统的完整动力学，但仍有可能线性化系统动力学的一部分。这种技术称为部分反馈线性化。
+
+考虑小车-摆杆示例。小车的动力学受摆杆运动的影响。如果我们知道模型，那么想到我们可以创建一个反馈控制器，以精确必要的推动方式推动小车以抵消来自摆杆的动力学贡献——从而线性化小车动力学，这是相当合理的。我们将看到的，可能更令人惊讶的是，我们也可以使用小车的反馈控制器来反馈线性化被动摆杆关节的动力学。
+
+我们将使用术语\textbf{同位部分反馈线性化}来描述线性化驱动关节动力学的控制器。更令人惊讶的是，通常可以实现\textbf{非同位部分反馈线性化}——一个线性化非驱动关节动力学的控制器。这里给出的处理遵循[10]。
+
+\subsection{小车-摆杆系统的部分反馈线性化}
+
+\textbf{同位}
+
+从方程 (18) 和 (19) 开始，我们有
+\begin{gather*}
+\ddot{\theta} = -\ddot{x}c - s \\
+\ddot{x}(2 - c^2) - sc - \dot{\theta}^2s = f_x
+\end{gather*}
+
+因此，应用反馈控制
+\begin{equation}
+f_x = (2 - c^2)\ddot{x}_d - sc - \dot{\theta}^2s
+\end{equation}
+得到
+\begin{gather*}
+\ddot{x} = \ddot{x}_d \\
+\ddot{\theta} = -\ddot{x}_d c - s,
+\end{gather*}
+这些在全球范围内有效。
+
+仔细看得到的方程。当然，它说我们可以对小车施加任何我们想要的加速度。但即使是摆杆得到的方程在这里也呈现出良好的形式：它们已被简化为（没有小车的）单摆方程，其中力矩输入现在由 $\ddot{x}c$ 给出。这就像我们有扭矩控制的单摆，只是我们的命令被一个 $\cos\theta$ 项调制，而这个 $\cos\theta$ 项是根本性的——当摆杆水平时，我们的控制权限确实会降为零，因为在该构型下，小车上的任何力量都无法对摆杆产生力矩。
+
+\textbf{非同位}
+
+再次从方程 (18) 和 (19) 开始，我们有
+\begin{gather*}
+\ddot{x} = -\frac{\ddot{\theta} + s}{c} \\
+\ddot{\theta}(c - \frac{2}{c}) - 2\tan\theta - \dot{\theta}^2s = f_x
+\end{gather*}
+
+应用反馈控制
+\begin{equation}
+f_x = (c - \frac{2}{c})\ddot{\theta}_d - 2\tan\theta - \dot{\theta}^2s
+\end{equation}
+得到
+\begin{gather*}
+\ddot{\theta} = \ddot{\theta}_d \\
+\ddot{x} = -\frac{1}{c}\ddot{\theta}_d - \tan\theta.
+\end{gather*}
+
+注意，这个表达式仅在 $\cos\theta \neq 0$ 时有效。同样，我们知道当摆杆完全水平时力无法产生力矩。事实上，我们写的控制器将会"爆炸"——在 $\cos\theta = 0$ 时要求无限大的力；所以确保在硬件上实现（甚至在仿真中）之前对命令进行饱和。虽然这可能是小小的安慰，但至少我们知道 $(c - \frac{2}{c})$ 永远不会变为零；事实上你可以自己检查 $|c - \frac{2}{c}| \geq 1$。
+
+\subsection{一般形式}
+
+对于显然欠驱动的系统（某些关节有力矩，其他关节没有力矩），我们可以在不失一般性的前提下，将任何由机械手方程描述的欠驱动系统中的关节坐标重新组织为以下形式：
+\begin{gather}
+\vect{M}_{11}\ddot{\q}_1 + \vect{M}_{12}\ddot{\q}_2 = \vect{\tau}_1, \\
+\vect{M}_{21}\ddot{\q}_1 + \vect{M}_{22}\ddot{\q}_2 = \vect{\tau}_2 + \uvar,
+\end{gather}
+其中 $\q \in \mathbb{R}^n$，$\q_1 \in \mathbb{R}^l$，$\q_2 \in \mathbb{R}^m$，$l = n - m$。$\q_1$ 代表所有被动关节，$\q_2$ 代表所有驱动关节，$\vect{\tau} = \vect{\tau}_g - \vect{C}\dot{\q}$ 项捕获所有科里奥利力和重力项，且
+\begin{equation*}
+\vect{M}(\q) = \begin{bmatrix} \vect{M}_{11} & \vect{M}_{12} \\ \vect{M}_{21} & \vect{M}_{22} \end{bmatrix}.
+\end{equation*}
+
+幸运的是，因为 $\vect{M}$ 是均匀（例如对所有 $\q$）正定的，$\vect{M}_{11}$ 和 $\vect{M}_{22}$ 也是正定的，根据正定性的舒尔补条件。
+
+\textbf{同位线性化}
+
+执行与完整机械手方程相同的代入，我们得到：
+\begin{gather}
+\ddot{\q}_1 = \vect{M}_{11}^{-1}\left[\vect{\tau}_1 - \vect{M}_{12}\ddot{\q}_2\right] \\
+(\vect{M}_{22} - \vect{M}_{21}\vect{M}_{11}^{-1}\vect{M}_{12})\ddot{\q}_2 - \vect{\tau}_2 + \vect{M}_{21}\vect{M}_{11}^{-1}\vect{\tau}_1 = \uvar
+\end{gather}
+
+可以很容易地证明矩阵 $(\vect{M}_{22} - \vect{M}_{21}\vect{M}_{11}^{-1}\vect{M}_{12})$ 是可逆的[10]；从检查可以看出它是对称的。部分反馈线性化（PFL）自然随之而来，且在全球范围内有效。
+
+\textbf{非同位线性化}
+\begin{gather}
+\ddot{\q}_2 = \vect{M}_{12}^+\left[\vect{\tau}_1 - \vect{M}_{11}\ddot{\q}_1\right] \\
+(\vect{M}_{21} - \vect{M}_{22}\vect{M}_{12}^+\vect{M}_{11})\ddot{\q}_1 - \vect{\tau}_2 + \vect{M}_{22}\vect{M}_{12}^+\vect{\tau}_1 = \uvar
+\end{gather}
+其中 $\vect{M}_{12}^+$ 是摩尔-彭若斯伪逆。当 $\vect{M}_{12}$ 的秩等于 $l$（系统中被动自由度的数量）时（它不能更多，因为矩阵只有 $l$ 行），这个逆提供唯一解。这个背景下的秩条件有时被称为"强惯性耦合"的性质。它是状态相关的；在上面的小车-摆杆示例中 $\vect{M}_{12} = \cos\theta$，恰好在 $\cos\theta = 0$ 时降秩。如果在每个状态都表现出强惯性耦合，则系统具有全局强惯性耦合。
+
+\textbf{任务空间部分反馈线性化}
+
+一般来说，我们可以定义我们希望控制的驱动和被动关节的某种组合。这种组合有时称为"任务空间"。考虑以下形式的输出函数，
+\begin{equation*}
+\vect{y} = \vect{h}(\q),
+\end{equation*}
+其中 $\vect{y} \in \mathbb{R}^p$，定义了任务空间。定义 $\vect{H}_1 = \frac{\partial \vect{h}}{\partial \q_1}$，$\vect{H}_2 = \frac{\partial \vect{h}}{\partial \q_2}$，$\vect{H} = [\vect{H}_1, \vect{H}_2]$。
+
+\begin{theorem}[任务空间部分反馈线性化]
+如果驱动关节被命令为
+\begin{equation}
+\ddot{\q}_2 = \bar{\vect{H}}^+\left[\ddot{\vect{y}}_d - \dot{\vect{H}}\dot{\q} - \vect{H}_1\vect{M}_{11}^{-1}\vect{\tau}_1\right],
+\end{equation}
+其中 $\bar{\vect{H}} = \vect{H}_2 - \vect{H}_1\vect{M}_{11}^{-1}\vect{M}_{12}$，且 $\bar{\vect{H}}^+$ 是右摩尔-彭若斯伪逆，
+\begin{equation*}
+\bar{\vect{H}}^+ = \bar{\vect{H}}^T(\bar{\vect{H}}\bar{\vect{H}}^T)^{-1},
+\end{equation*}
+那么我们有
+\begin{equation}
+\ddot{\vect{y}} = \ddot{\vect{y}}_d.
+\end{equation}
+受限于
+\begin{equation}
+\text{rank}(\bar{\vect{H}}) = p,
+\end{equation}
+\end{theorem}
+
+\textbf{证明概要。} 对输出函数求导我们有
+\begin{gather*}
+\dot{\vect{y}} = \vect{H}\dot{\q} \\
+\ddot{\vect{y}} = \dot{\vect{H}}\dot{\q} + \vect{H}_1\ddot{\q}_1 + \vect{H}_2\ddot{\q}_2.
+\end{gather*}
+
+求解 (32) 得到非驱动关节的动力学：
+\begin{equation}
+\ddot{\q}_1 = \vect{M}_{11}^{-1}(\vect{\tau}_1 - \vect{M}_{12}\ddot{\q}_2)
+\end{equation}
+
+代入，我们有
+\begin{align}
+\ddot{\vect{y}} &= \dot{\vect{H}}\dot{\q} + \vect{H}_1\vect{M}_{11}^{-1}(\vect{\tau}_1 - \vect{M}_{12}\ddot{\q}_2) + \vect{H}_2\ddot{\q}_2 \\
+&= \dot{\vect{H}}\dot{\q} + \bar{\vect{H}}\ddot{\q}_2 + \vect{H}_1\vect{M}_{11}^{-1}\vect{\tau}_1 \\
+&= \ddot{\vect{y}}_d
+\end{align}
+
+注意最后一行需要 $\bar{\vect{H}}$ 上的秩条件 (40) 以确保 $\bar{\vect{H}}$ 的行线性独立，使得 $\bar{\vect{H}}\bar{\vect{H}}^+ = \vect{I}$。
+
+为了执行任务空间轨迹，可以命令
+\begin{equation*}
+\ddot{\vect{y}}_d = \vect{K}_d(\dot{\vect{y}}_d - \dot{\vect{y}}) + \vect{K}_p(\vect{y}_d - \vect{y}).
+\end{equation*}
+假设内部动力学是稳定的，当 $\vect{K}_p, \vect{K}_d > 0$[4] 时这产生收敛的误差动力学，意味着 $\vect{y}(t) \to \vect{y}_d(t)$。对于位置控制机器人，(38) 的加速度命令就足够了。或者，扭矩命令通过将 (38) 和 (41) 代入 (33) 得到。
+
+\begin{example}[小车-摆杆系统的末端轨迹跟随]
+考虑尝试用小车-摆杆系统中的摆杆末端跟踪期望运动学轨迹的任务。有一个执行器和一个运动学约束，我们可能很难跟踪水平和垂直坐标中的轨迹。但我们至少可以尝试跟踪末端执行器的垂直位置轨迹。
+
+使用任务空间 PFL 推导，我们有：
+\begin{gather*}
+y = h(\q) = -l\cos\theta \\
+\dot{y} = l\dot{\theta}\sin\theta
+\end{gather*}
+
+如果我们定义一个期望轨迹：
+\begin{equation*}
+y_d(t) = \frac{l}{2} + \frac{l}{4}\sin(t),
+\end{equation*}
+那么任务空间控制器使用上面的推导很容易实现。
+\end{example}
+
+上面的任务空间推导提供了部分反馈线性化（PFL）的一个方便推广[10]，涵盖了同位和非同位结果。如果我们选择 $\vect{y} = \q_2$（同位），那么我们有
+\begin{equation*}
+\vect{H}_1 = \vect{0}, \quad \vect{H}_2 = \vect{I}, \quad \dot{\vect{H}} = \vect{0}, \quad \bar{\vect{H}} = \vect{I}, \quad \bar{\vect{H}}^+ = \vect{I}.
+\end{equation*}
+由此，(38) 中的命令简化为 $\ddot{\q}_2 = \ddot{\q}_{2d}$。执行器命令然后是
+\begin{equation*}
+\uvar = \vect{M}_{21}\vect{M}_{11}^{-1}(\vect{\tau}_1 - \vect{M}_{12}\ddot{\q}_{2d}) + \vect{M}_{22}\ddot{\q}_{2d} - \vect{\tau}_2,
+\end{equation*}
+秩条件 (40) 总是满足的。
+
+如果我们选择 $\vect{y} = \q_1$（非同位），我们有
+\begin{equation*}
+\vect{H}_1 = \vect{I}, \quad \vect{H}_2 = \vect{0}, \quad \dot{\vect{H}} = \vect{0}, \quad \bar{\vect{H}} = -\vect{M}_{11}^{-1}\vect{M}_{12}.
+\end{equation*}
+秩条件 (40) 要求 $\text{rank}(\vect{M}_{12}) = l$，在这种情况下我们可以写 $\bar{\vect{H}}^+ = -\vect{M}_{12}^+\vect{M}_{11}$，将秩条件简化为[10]中描述的精确的"强惯性耦合"条件。现在 (38) 中的命令简化为
+\begin{equation}
+\ddot{\q}_2 = \vect{M}_{12}^+\left[\vect{\tau}_1 - \vect{M}_{11}\ddot{\q}_{1d}\right]
+\end{equation}
+
+执行器命令通过将 (45) 代入 (33) 找到，产生与[10]中相同的结果。
+
+\section{摆起控制}
+
+\subsection{能量整形}
+
+回想上一章，我们使用能量整形来摆起简单的单摆。这个想法比仅仅用于简单单摆更加通用。正如我们将看到的，我们可以使用类似的"能量整形"概念来为杂技机器人和小车-摆杆系统产生摆起控制器。重要的是要注意，改变系统总能量只需要一个执行器。
+
+虽然已经为这些模型系统提出了大量摆起控制器（参见[11], [12], [13], [14], [15], [16], [1], [17]），但能量整形控制器往往是最自然推导的，也可能是最著名的。
+
+\subsection{小车-摆杆}
+
+让我们尝试将能量整形思想应用于小车-摆杆系统。基本思想来自[18]，是使用同位 PFL 简化动力学，使用能量整形将摆杆调节到其同宿轨道，然后添加几个项以确保小车保持在原点附近。这有点令人惊讶...如果我们想控制摆杆，不应该使用非同位版本吗？实际上，我们最终想同时控制小车和摆杆，我们将基于同位版本进行构建，这既因为它避免了反转可能变为零的 $\cos\theta$ 项，又因为（当所有参数设为 1 时）我们得到了一个特别简单的方程形式：
+\begin{gather}
+\ddot{x} = u \\
+\ddot{\theta} = -uc - s.
+\end{gather}
+
+第一个方程显然很简单，但即使第二个方程也是解耦单摆的精确方程，只是有一个由 $\cos\theta$ 调制的稍微奇怪的控制输入。
+
+让我们使用能量整形来调节这个解耦摆的能量。摆杆的能量（单位质量、单位长度的简单单摆在单位重力下）由下式给出：
+\begin{equation*}
+E(\x) = \frac{1}{2}\dot{\theta}^2 - \cos\theta.
+\end{equation*}
+期望的能量，等价于期望固定点处的能量，是
+\begin{equation*}
+E^d = 1.
+\end{equation*}
+再次定义 $\tilde{E}(\x) = E(\x) - E^d$，我们现在观察到
+\begin{align*}
+\dot{\tilde{E}}(\x) &= \dot{E}(\x) = \dot{\theta}\ddot{\theta} + \dot{\theta}\sin\theta \\
+&= \dot{\theta}[-uc - s] + \dot{\theta}s \\
+&= -u\dot{\theta}\cos\theta.
+\end{align*}
+
+因此，如果我们设计如下形式的控制器
+\begin{equation*}
+u = k\dot{\theta}\cos\theta\tilde{E}, \quad k > 0
+\end{equation*}
+结果是
+\begin{equation*}
+\dot{\tilde{E}} = -k\dot{\theta}^2\cos^2\theta\tilde{E}.
+\end{equation*}
+这保证了 $|\tilde{E}|$ 是非递增的，但还不足以保证它会变为零。例如，如果 $\theta = \dot{\theta} = 0$，系统将永远不会移动。然而，如果我们有
+\begin{equation*}
+\int_0^t \dot{\theta}^2(t')\cos^2\theta(t')dt' \to \infty, \quad \text{当 } t \to \infty,
+\end{equation*}
+那么我们有 $\tilde{E}(t) \to 0$。这个条件，是我们在李雅普诺夫方法笔记中将发展的 LaSalle 定理的一个版本，对所有但固定点处的平凡常数轨迹都满足。
+
+现在我们回到包含小车的完整系统动力学。[18] 和 [19] 使用简单的单摆能量控制器，并添加了一个设计用于调节小车的 PD 控制器：
+\begin{equation*}
+\ddot{x}_d = k_E\dot{\theta}\cos\theta\tilde{E} - k_px - k_d\dot{x}.
+\end{equation*}
+
+[18] 为带有某些标称参数的这个控制器提供了收敛性证明。[11] 提供了一个从李雅普诺夫论证直接推导的稍微不同的控制器。
+
+\begin{figure}[htbp]
+\centering
+\fbox{\parbox{0.8\textwidth}{\centering 图 3.4 - 小车-摆杆摆起：使用能量整形控制的摆杆子系统示例相图。\\控制器将系统驱动到同宿轨道，然后在顶部附近切换到 LQR 平衡控制器。}}
+\caption{小车-摆杆摆起相图}
+\end{figure}
+
+\subsection{杂技机器人}
+
+杂技机器人的摆起控制可以用大致相同的方式完成。[14] - 泵送能量。干净简单。没有证明。在[20]中有稍微修改的版本（使用 arctan 代替 sat）。最清晰的表述在[19]中。
+
+使用同位 PFL（$\ddot{q}_2 = \ddot{q}_{2d}$）。
+\begin{gather*}
+E(\x) = \frac{1}{2}\dot{\q}^T\vect{M}\dot{\q} + U(\x). \\
+E^d = U(\x^*). \\
+\bar{u} = \dot{q}_1\tilde{E}. \\
+\ddot{q}_{2d} = -k_1q_2 - k_2\dot{q}_2 + k_3\bar{u},
+\end{gather*}
+额外的 PD 项阻止了渐近收敛到同宿轨道的证明。[13] 中证明了另一个基于能量的控制器。
+
+\subsection{讨论}
+
+这里呈现的用于摆起的能量整形控制器是非线性欠驱动控制领域中相当忠实的代表。通常这些控制推导需要一些巧妙的技巧来简化或抵消非线性方程中的项，然后需要一些巧妙的李雅普诺夫函数来证明稳定性。在这些情况下，PFL 被用来简化方程，从而简化控制器设计。
+
+当我们研究轨迹优化的"微分平坦性"时，我们会看到非线性方程中改变坐标的另一个很好的例子。这种方法如今也许最著名的是用于四旋翼的非常动态的轨迹规划。
+
+这些控制器是重要的、有代表性的且相关的。但非线性方程的巧妙技巧似乎从根本上受到限制。本书中呈现的大部分其他材料将强调更通用的计算方法来制定和求解这些和其他控制问题。
+
+\section{其他模型系统}
+
+杂技机器人和小车-摆杆系统只是欠驱动控制研究中大量使用的模型系统中的两个。其他例子包括：
+\begin{itemize}
+\item Pendubot
+\item 惯性轮摆
+\item 古鲁塔摆（水平旋转和垂直摆杆）
+\item 气垫船
+\end{itemize}
+
+\section{练习}
+
+\begin{enumerate}
+\item[\textbf{练习 3.1}] \textbf{（小车-摆杆：线性化与平衡）}
+
+对于这个练习，你将专门在 中工作。你将被要求完成以下步骤：
+\begin{enumerate}
+\item 推导小车-摆杆系统的状态空间动力学 $\dot{\x} = \vect{f}(\x, \uvar)$。
+\item 围绕不稳定平衡点线性化 (a) 中的动力学。
+\item 对于不同的状态 $\x$ 和控制 $\uvar$ 值，分析线性化误差。
+\item 在 (c) 中的状态中，识别哪些状态被 LQR 控制器稳定到原点。
+\end{enumerate}
+
+\item[\textbf{练习 3.2}] \textbf{（小车-摆杆：编写 URDF 并使用 LQR 平衡）}
+
+对于这个练习，你将在 中工作。你将完成以下步骤：
+\begin{enumerate}
+\item 为单摆小车-摆杆构建 URDF 结构。
+\item 通过修改机器人的 URDF 模型将单摆小车-摆杆扩展到双摆小车-摆杆，并测试 LQR 控制它的能力。
+\end{enumerate}
+
+\item[\textbf{练习 3.3}] \textbf{（离散和连续 LTI 系统的可控性）}
+\begin{enumerate}
+\item （带离散双积分器的二维网格世界）
+
+考虑一个离散化的网格世界，其中
+\begin{equation*}
+\x = \begin{bmatrix} x_1 \\ x_2 \end{bmatrix}, \text{ 且 } x_1[n], x_2[n] \in \mathbb{Z}.
+\end{equation*}
+
+$\x[n]$ 的动力学是离散时间版本的双积分器，
+\begin{equation*}
+\x[n+1] = \begin{bmatrix} x_1[n] + x_2[n] \\ x_2[n] + u[n] \end{bmatrix}
+\end{equation*}
+其中控制输入 $u[n] \in \mathbb{Z}$ 也是整数。
+
+\begin{enumerate}
+\item 假设我们在以下图表上表示离散化双积分器动力学，其中节点 $s_{i,j}$ 代表状态向量值（$\x = s_{i,j}$ 意味着 $x_1 = i, x_2 = j$），边是由控制律定义的状态转移。在以下截断图中，画出当 $u = -1, u = 0, u = 1$ 时的边。（请为截断图中的所有九个节点画边。如果节点转移到图外的另一个节点，请也画出目标节点。）
+
+\item 假设我们从 $s_{0,0}$ 开始，构造一个控制输入序列（$u[n]$ 可以是时间步的函数，可以取任意整数值）以到达满足 $j > i > 0$ 的任意状态 $s_{i,j}$。到达满足 $j > i > 0$ 的任意 $s_{i,j}$ 所需的最少时间步数是多少？证明你选择的数字确实是最小的。
+
+\item 现在考虑一个更一般的情况，从任意初始状态 $s_{i_1,j_1}$，你能找到一个与 (2) 中相同时间步数的控制输入序列 $u[n]$，允许状态到达任意最终状态 $s_{i_2,j_2}$ 吗？并证明你选择的数字是最小的。
+\end{enumerate}
+
+\item \begin{enumerate}
+\item 考虑线性系统 $\dot{\x} = \vect{A}\x + \vect{B}\uvar$，以下线性系统是否可控？
+\begin{gather*}
+\vect{A}_1 = \begin{bmatrix} 1 & 0 \\ 0 & 1 \end{bmatrix}, \vect{B}_1 = \begin{bmatrix} 0 \\ 1 \end{bmatrix}; \quad
+\vect{A}_2 = \begin{bmatrix} 1 & 0 \\ 0 & 1 \end{bmatrix}, \vect{B}_2 = \begin{bmatrix} 1 \\ 1 \end{bmatrix}; \\
+\vect{A}_3 = \begin{bmatrix} 0 & 1 \\ 0 & 0 \end{bmatrix}, \vect{B}_3 = \begin{bmatrix} 0 \\ 1 \end{bmatrix}; \quad
+\vect{A}_4 = \begin{bmatrix} 0 & 0 & 1 & 0 \\ 0 & 0 & 0 & 1 \\ 0 & 1 & 0 & 0 \\ 0 & 2 & 0 & 0 \end{bmatrix}, 
+\vect{B}_4 = \begin{bmatrix} 0 \\ 0 \\ 1 \\ 1 \end{bmatrix}.
+\end{gather*}
+
+你应该只需要可控性定义中描述的条件来解释你的结论。你也可以使用本节中可折叠部分找到的更通用工具；这些对于 $(\vect{A}_4, \vect{B}_4)$ 矩阵对尤其有用。
+
+\item 考虑两个系统 $(\vect{A}_3, \vect{B}_3)$ 和 $(\vect{A}_4, \vect{B}_4)$。你能得出这两个系统是否欠驱动的结论吗？（注意欠驱动的定义要求系统被解释为二阶系统，即 $\x = [\q, \dot{\q}]^T$）
+\end{enumerate}
+\end{enumerate}
+
+\item[\textbf{练习 3.4}] \textbf{（非线性系统与线性化稳定性比较）}
+
+在这个问题中，我们使用相图来检验线性化技术如何帮助非线性系统的局部分析，以及使用零扭矩非线性单摆作为示例的局限性。摆杆参数选择为 $m = 1, l = 1, g = 9.81$。按照下面的练习完成平衡点 $\x^* = [0, 0]^T$，$\x^* = [\pi, 0]^T$ 的图形分析，这将指导你研究系统。完成后，填写下表：
+
+\begin{center}
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+& sign(Re($\lambda_1$)) & sign(Re($\lambda_2$)) & stable i.s.L. & Asymp. Stable & Exp. Stable \\
+\hline
+非线性 $b = 0, \x^* = [0, 0]^T$ & N/A & N/A & & & \\
+\hline
+非线性 $b = 0, \x^* = [\pi, 0]^T$ & N/A & N/A & & & \\
+\hline
+线性化 $b = 0, \x^* = [0, 0]^T$ & & & & & \\
+\hline
+线性化 $b = 0, \x^* = [\pi, 0]^T$ & & & & & \\
+\hline
+非线性 $b = 1, \x^* = [0, 0]^T$ & N/A & N/A & & & \\
+\hline
+非线性 $b = 1, \x^* = [\pi, 0]^T$ & N/A & N/A & & & \\
+\hline
+线性化 $b = 1, \x^* = [0, 0]^T$ & & & & & \\
+\hline
+线性化 $b = 1, \x^* = [\pi, 0]^T$ & & & & & \\
+\hline
+\end{tabular}
+\end{center}
+
+\begin{enumerate}
+\item 让我们先看一个无阻尼单摆 $b = 0$。
+\begin{enumerate}
+\item 使用 作为示例，使用 plot\_2d\_phase\_portrait 函数在平衡点 $\x^*$ 附近绘制相图。无阻尼非线性单摆稳定 i.s.L. 吗？渐近稳定吗？指数稳定吗？
+\item 推导无阻尼非线性单摆在平衡点 $\x^*$ 附近的线性化。计算雅可比矩阵 $\left[\frac{\partial \vect{f}}{\partial \x}\right]_{\x=\x^*}$ 的特征值，这两个特征值的实部符号 sign(Re($\lambda_1$))，sign(Re($\lambda_2$)) 是什么？
+\item 使用相图，线性化系统 $\dot{\x} = \left[\frac{\partial \vect{f}}{\partial \x}\right]_{\x=\x^*}(\x - \x^*)$ 稳定 i.s.L. 吗？指数稳定吗？
+\end{enumerate}
+
+\item 现在让我们考虑阻尼系数 $b = 1$ 的单摆。
+\begin{enumerate}
+\item 使用 作为示例，使用 plot\_2d\_phase\_portrait 函数在平衡点 $\x^*$ 附近绘制相图。有阻尼非线性单摆稳定 i.s.L. 吗？渐近稳定吗？指数稳定吗？
+\item 推导有阻尼非线性单摆在平衡点 $\x^*$ 附近的线性化。计算雅可比矩阵 $\left[\frac{\partial \vect{f}}{\partial \x}\right]_{\x=\x^*}$ 的特征值，这两个特征值的实部符号 sign(Re($\lambda_1$))，sign(Re($\lambda_2$)) 是什么？
+\item 使用相图，线性化系统 $\dot{\x} = \left[\frac{\partial \vect{f}}{\partial \x}\right]_{\x=\x^*}(\x - \x^*)$ 稳定 i.s.L. 吗？指数稳定吗？
+\end{enumerate}
+\end{enumerate}
+\end{enumerate}
+
+\section*{参考文献}
+
+\begin{enumerate}
+\item[{[1]}] Richard M. Murray and John Hauser, "A case Study in Approximate Linearization: The Acrobot Example", Memorandum No. UCB/ERL (unknown), April, 1991.
+
+\item[{[2]}] M. W. Spong, "Underactuated Mechanical Systems", \textit{Control Problems in Robotics and Automation}, 1997.
+
+\item[{[3]}] Hassan K. Khalil, "\textit{Nonlinear Systems}", Prentice Hall, December, 2001.
+
+\item[{[4]}] Jean-Jacques E. Slotine and Weiping Li, "\textit{Applied Nonlinear Control}", Prentice Hall, October, 1990.
+
+\item[{[5]}] Katsuhiko Ogata, "\textit{Modern Control Engineering}", Prentice Hall Incorporated, August, 1996.
+
+\item[{[6]}] Gilbert Strang, "\textit{Introduction to Linear Algebra}", Wellesley-Cambridge Press, October, 1998.
+
+\item[{[7]}] Chi-Tsong Chen, "\textit{Linear System Theory and Design}", Oxford University Press, Sept 10, 1998.
+
+\item[{[8]}] R.W. Brockett, "Asymptotic stability and feedback stabilization", \textit{Differential Geometric Control Theory}, pp. 181-191, 1983.
+
+\item[{[9]}] Kemin Zhou and John C. Doyle, "\textit{Essentials of Robust Control}", Prentice Hall, 1997.
+
+\item[{[10]}] Mark Spong, "Partial feedback linearization of underactuated mechanical systems", \textit{Proceedings of the IEEE International Conference on Intelligent Robots and Systems}, vol. 1, pp. 314-321, September, 1994.
+
+\item[{[11]}] Isabelle Fantoni and Rogelio Lozano, "\textit{Non-linear Control for Underactuated Mechanical Systems}", Springer-Verlag, 2002.
+
+\item[{[12]}] Araki and N.; Okada and M.; Konishi and Y.; Ishigaki and H.;, "Parameter identification and swing-up control of an Acrobot system", International Conference on International Technology, 2005.
+
+\item[{[13]}] Xin Xin and M. Kaneda, "New analytical results of the energy based swinging up control of the Acrobot", \textit{Proceedings of the 43rd IEEE Conference on Decision and Control (CDC)}, vol. 1, pp. 704 - 709, Dec, 2004.
+
+\item[{[14]}] Mark W. Spong, "Swing up control of the Acrobot", \textit{Proceedings of the IEEE International Conference on Robotics and Automation (ICRA)}, pp. 2356-2361, 1994.
+
+\item[{[15]}] Arun D. Mahindrakar and Ravi N. Banavar, "A swing-up of the acrobot based on a simple pendulum strategy", \textit{International Journal of Control}, vol. 78, no. 6, pp. 424-429, April, 2005.
+
+\item[{[16]}] M.D. Berkemeier and R.S. Fearing, "Tracking fast inverted trajectories of the underactuated Acrobot", \textit{Robotics and Automation, IEEE Transactions on}, vol. 15, no. 4, pp. 740-750, Aug, 1999.
+
+\item[{[17]}] Xu-Zhi Lai and Jin-Hua She and Simon X. Yang and Min Wu, "Stability Analysis and Control Law Design for Acrobots", \textit{Proceedings of the 2006 IEEE International Conference on Robotics and Automation}, May, 2006.
+
+\item[{[18]}] Chung Choo Chung and John Hauser, "Nonlinear Control of a Swinging Pendulum", \textit{Automatica}, vol. 31, no. 6, pp. 851-862, June, 1995.
+
+\item[{[19]}] Mark W. Spong, "Energy Based Control of a Class of Underactuated Mechanical Systems", \textit{Proceedings of the 1996 IFAC World Congress}, 1996.
+
+\item[{[20]}] Mark Spong, "The Swingup Control Problem for the Acrobot", \textit{IEEE Control Systems Magazine}, vol. 15, no. 1, pp. 49-55, February, 1995.
+\end{enumerate}
+
+\end{document}
