@@ -7,7 +7,7 @@
 \rule{0.9\textwidth}{0.4pt}
 \small{$^{†}$ 我与一些人就此进行过有趣的争论，因为编写平滑不连续性的接触模型和/或建模具有可忽略碰撞事件的系统是可能的。但是用刚性但平滑的过渡替换向量场中的不连续性并不能消除需要决定机器人是否应该或不应该接触地面的需要。}
 
-\normalsize接触对于机器人学的许多方面都是至关重要的（操作是我另一个最喜欢的例子）；看到如此多的机器人一生都在避免以任何代价接触是令人遗憾的。控制接触意味着你的机器人有能力对环境进行物理工作；这难道不是机器人学的意义所在吗？
+\normalsize 接触对于机器人学的许多方面都是至关重要的（操作是我另一个最喜欢的例子）；看到如此多的机器人一生都在避免以任何代价接触是令人遗憾的。控制接触意味着你的机器人有能力对环境进行物理工作；这难道不是机器人学的意义所在吗？
 
 我喜欢从行走机器人开始讨论接触有几个重要原因。正如你将在本章中看到的，有许多优雅的"简单模型"可以捕捉问题的本质且复杂度最小。但还有另一个更微妙的原因：我想继续使用稳定性的语言。在这一点上，我们已经看到了有限时域和无限时域的问题表述——当我们能够描述系统在时间趋于无穷大时的行为时，几乎总是比有限时间分析更简洁（因为时间消失了）。行走提供了一种非常清晰的方式来使用稳定性的语言研究有时接触但有时不接触的系统的行为，在极限情况下；我们只需要将我们的概念从固定点的稳定性扩展到（周期性的）周期的稳定性。
 
@@ -386,48 +386,4 @@ x_p[n+1] = P(x_p[n], u[n]).
 \item[(b)] 跳跃控制器类。这是一个DRAKE VectorSystem，在每个采样时间读取跳跃器的状态并返回跳跃器弹簧的预加载，使系统以期望高度跳跃。控制器综合所需的所有必要信息都在笔记本中给出。
 \end{enumerate}
 \end{exercise}
-
-\begin{thebibliography}{99}
-\bibitem{strogatz1994} Steven H. Strogatz, "Nonlinear Dynamics and Chaos: With Applications to Physics, Biology, Chemistry, and Engineering", Perseus Books, 1994.
-
-\bibitem{koditschek1991} Daniel E. Koditschek and Martin Buehler, "Analysis of a Simplified Hopping Robot", International Journal of Robotics Research, vol. 10, no. 6, pp. 587-605, Dec, 1991.
-
-\bibitem{collins2001} Steven H. Collins and Martijn Wisse and Andy Ruina, "A Three-Dimensional Passive-Dynamic Walking Robot with Two Legs and Knees", International Journal of Robotics Research, vol. 20, no. 7, pp. 607-615, July, 2001.
-
-\bibitem{mcmahon1980} Simon Mochon and Thomas A. McMahon, "Ballistic walking: An improved model", Mathematical Biosciences, vol. 52, no. 3-4, pp. 241-260, December, 1980.
-
-\bibitem{mcgeer1990} Tad McGeer, "Passive Dynamic Walking", International Journal of Robotics Research, vol. 9, no. 2, pp. 62-82, April, 1990.
-
-\bibitem{coleman1998} Michael J. Coleman, "A Stability Study of a Three-Dimensional Passive-Dynamic Model of Human Gait", PhD thesis, Cornell University, 1998.
-
-\bibitem{goswami1996} Ambarish Goswami and Benoit Thuilot and Bernard Espiau, "Compass-Like Biped Robot Part I: Stability and Bifurcation of Passive Gaits", Tech. Report, RR-2996, October, 1996.
-
-\bibitem{goswami1999} A. Goswami, "Postural stability of biped robots and the foot rotation indicator (FRI) point", International Journal of Robotics Research, vol. 18, no. 6, 1999.
-
-\bibitem{spong2003} Mark W. Spong and Gagandeep Bhatia, "Further Results on Control of the Compass Gait Biped", Proc. IEEE International Conference on Intelligent Robots and Systems (IROS), pp. 1933-1938, 2003.
-
-\bibitem{hsu2007} Vanessa Hsu, "Passive dynamic walking with knees: A Point-foot model", February, 2007.
-
-\bibitem{mochon1980} Simon Mochon and Thomas A. McMahon, "Ballistic Walking", Journal of Biomechanics, vol. 13, pp. 49-57, 1980.
-
-\bibitem{collins2005} Steven H. Collins and Andy Ruina and Russ Tedrake and Martijn Wisse, "Efficient bipedal robots based on passive-dynamic walkers", Science, vol. 307, pp. 1082-1085, February 18, 2005.
-
-\bibitem{full1999} R.J. Full and D.E. Koditschek, "Templates and anchors: neuromechanical hypotheses of legged locomotion on land", Journal of Experimental Biology, vol. 202, no. 23, pp. 3325-3332, 1999.
-
-\bibitem{holmes2006} Philip Holmes and Robert J. Full and Dan Koditschek and John Guckenheimer, "The Dynamics of Legged Locomotion: Models, Analyses, and Challenges", SIAM Review, vol. 48, no. 2, pp. 207-304, 2006.
-
-\bibitem{geyer2005} Hartmut Geyer, "Simple models of legged locomotion based on compliant limb behavior", PhD thesis, University of Jena, 2005.
-
-\bibitem{ernst2009} Michael Ernst and Hartmut Geyer and Reinhard Blickhan, "Spring-legged locomotion on uneven ground: a control approach to keep the running speed constant", International Conference on Climbing and Walking Robots, pp. 639-644, 2009.
-
-\bibitem{koditschek2004} Daniel E Koditschek and Robert J Full and Martin Buehler, "Mechanical aspects of legged locomotion control", Arthropod structure \& development, vol. 33, no. 3, pp. 251-272, 2004.
-
-\bibitem{jindrich2002} DL Jindrich and RJ Full, "Dynamic stabilization of rapid hexapedal locomotion", J Exp Biol, vol. 205, no. Pt 18, pp. 2803-23, Sep, 2002.
-
-\bibitem{raibert1986} Marc H. Raibert, "Legged Robots That Balance", The MIT Press, 1986.
-
-\bibitem{raibert1986b} Raibert and M. H. and Chepponis and M. and Brown and H. B., "Running on four legs as though they were one", IEEE Journal of Robotics and Automation, vol. 2, no. 2, pp. 70-82, 1986.
-
-\bibitem{raibert1984} Marc H. Raibert, "Hopping in legged systems: Modeling and simulation for the 2D one-legged case", IEEE Trans. Systems, Man, and Cybernetics, vol. 14, pp. 451-463, 1984.
-\end{thebibliography}
 

@@ -6,6 +6,7 @@
 \usepackage{fancyhdr}
 \usepackage{titlesec}
 \usepackage{appendix}
+\usepackage{enumitem}
 
 \geometry{a4paper,margin=2.5cm,top=3cm,bottom=2.5cm}
 
@@ -70,14 +71,17 @@
 \newtheorem{exercise}{练习}[chapter]
 
 % 自定义命令 - 矩阵和向量
+% 注意：\u、\v、\C 等为 LaTeX 内核/字体中的重音或保留名，不能用 \newcommand 覆盖；
+% 本书稿统一用 \renewcommand 绑定到粗体向量/矩阵（中文 PDF 中一般不用西欧重音）。
 \newcommand{\mat}[1]{\mathbf{#1}}
 \newcommand{\vect}[1]{\mathbf{#1}}
 \newcommand{\x}{\vect{x}}
-\newcommand{\u}{\vect{u}}
+\renewcommand{\u}{\vect{u}}
+\newcommand{\uvar}{\vect{u}} % 部分章节用 \uvar 表示控制输入
 \newcommand{\y}{\vect{y}}
 \newcommand{\q}{\vect{q}}
 \newcommand{\w}{\vect{w}}
-\newcommand{\v}{\vect{v}}
+\renewcommand{\v}{\vect{v}}
 \newcommand{\f}{\vect{f}}
 \newcommand{\g}{\vect{g}}
 \newcommand{\C}{\mat{C}}
@@ -87,7 +91,8 @@
 \newcommand{\G}{\mat{G}}
 \newcommand{\M}{\mat{M}}
 \newcommand{\I}{\mat{I}}
-\newcommand{\norm}[1]{\|#1\|}
+% 勿用 \norm：会与内核的 \normalsize 冲突（\norm + alsize）
+\newcommand{\nrm}[1]{\|#1\|}
 
 \begin{document}
 
@@ -185,5 +190,11 @@
 
 \chapter{无模型策略搜索}
 \input{chapters/20-无模型策略搜索.tex}
+
+% 全书统一参考文献（各章内 thebibliography 已移除，避免正文引用显示为 [?]）。
+% 修改正文或文献后请对本书连续运行至少两遍 xelatex（或 latexmk -xelatex），
+% 以便 .aux 中的 \bibcite 与正文 \cite 同步（首遍写 aux、二遍读入）。
+\backmatter
+\input{references.tex}
 
 \end{document}

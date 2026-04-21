@@ -66,7 +66,7 @@
 对于某个$\alpha > 0$，那么原点是（局部）指数稳定的。
 \end{theorem}
 
-注：在下文中我们将使用记号$V \succ 0$表示正定函数，意味着$V(0) = 0$且对所有$x \neq 0$有$V(x) > 0。我们可以使用"在$D$中正定"来表示这对所有$x \in D$都成立。类似地，我们用$V \succeq 0$表示半正定，$V \prec 0$表示负定函数，等等。
+注：在下文中我们将使用记号$V \succ 0$表示正定函数，意味着$V(0) = 0$且对所有$x \neq 0$有$V(x) > 0$。我们可以使用"在$D$中正定"来表示这对所有$x \in D$都成立。类似地，我们用$V \succeq 0$表示半正定，$V \prec 0$表示负定函数，等等。
 
 这里的直觉与我们在摆的例子中的能量论证完全相同：由于$\dot{V}(x)$总是零或负的，随着时间的推移$V(x)$的值只会减小（或保持不变）。在子集$D$内部，对于每个$\epsilon$-球，我可以通过选择足够小的$\delta$使得$V(x)$在$\delta$球中取值最大的那个子水平集完全包含在$\epsilon$球内，从而选择$\delta$使得$|x(0)|_2 < \delta \Rightarrow |x(t)|_2 < \epsilon, \forall t$。由于$V$的值只能随时间减小（或保持不变），这给出了李雅普诺夫意义下的稳定性。如果$\dot{V}$在原点以外严格为负，那么它最终必然到达原点（渐近稳定性）。指数条件由对所有$t > 0$有$V(x(t)) \leq V(x(0))e^{-\alpha t}$的事实所蕴含。
 
@@ -1298,7 +1298,7 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
 
 你被给予动力系统$\dot{x} = f(x)$，其中$f$连续，在原点有一个不动点。设$B_r$是以原点为中心、半径$r > 0$的（有限）半径球：$B_r = \{x : \|x\| \leq r\}$。假设你找到了一个连续可微标量函数$V(x)$使得：$V(0) = 0$，对所有$x \neq 0$在$B_r$中有$V(x) > 0$，且对所有$x \neq 0$在$B_r$中有$\dot{V}(x) < 0$。判断以下陈述是真还是假。简要证明你的答案。
 
-\begin{enumerate}[label=\alph*.]
+\begin{enumerate}[label=(\alph*)]
     \item $B_r$是给定系统的不变集，即：如果初始状态$x(0)$位于$B_r$中，那么$x(t)$将属于$B_r$对所有$t \geq 0$。
     \item $B_r$是不动点$x = 0$的ROA的子集，即：如果$x(0)$位于$B_r$中，那么$\lim_{t \to \infty} x(t) = 0$。
 \end{enumerate}
@@ -1328,7 +1328,7 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
     \exists x_0 : V(x_0) &< V(0) = 0.
 \end{align}
 
-\begin{enumerate}[label=\alph*.]
+\begin{enumerate}[label=(\alph*)]
     \item 证明轨迹$x(t)$满足$\dot{x} = f(x)$和$x(0) = x_0$不收敛到0。
     \item 考虑到这一点，$\dot{x} = f(x)$能否全局渐近稳定到0？
     \item $\dot{x} = f(x)$能否稳定ISL到0？
@@ -1345,7 +1345,7 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
 
 在本练习中，我们将证明$V(z)$是李雅普诺夫函数，证明$\dot{x} = f(x)$的全局指数稳定性如定理9.2中所述，即$V(z)$是正定的、径向无界的，且$\exists \beta > 0$，使得$\forall z : \dot{V}(z) \leq -\beta V(z)$。
 
-\begin{enumerate}[label=\alph*.]
+\begin{enumerate}[label=(\alph*)]
     \item 证明$(V(z) - V(x^*))$是正定的。
     \item 解释为什么$(V(z) - V(x^*))$是径向无界的。这里直观的解释就足够了。
     \item 计算$\dot{V}(z)$。提示：注意根据定义，我们有：
@@ -1363,7 +1363,7 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
 
 我们可以使用李雅普诺夫分析来分析像梯度下降这样的优化算法的行为。考虑目标函数$\ell : \mathbb{R}^n \to \mathbb{R}$，我们想要最小化$\ell(x)$。梯度流是梯度下降的连续时间类比，定义为$\dot{x} = -\frac{\partial \ell}{\partial x}$。
 
-\begin{enumerate}[label=\alph*.]
+\begin{enumerate}[label=(\alph*)]
     \item 证明目标函数$\ell(x) - \ell(x^*)$是梯度流的李雅普诺夫函数，其中$x^*$是唯一最小化器。
     \item 我们可以使用李雅普诺夫来论证优化问题会收敛到全局最优，即使它是非凸的。假设李雅普诺夫函数$\ell$具有负定$\dot{\ell}$。证明目标函数$\ell$在原点有唯一最小化器。
     \item 考虑下图中的目标函数。这能是证明渐近稳定性的有效李雅普诺夫函数吗？
@@ -1389,7 +1389,7 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
     \dot{x}_3 &= -\frac{u_1 \sin x_3}{x_1} - u_2.
 \end{align}
 
-\begin{enumerate}[label=\alph*.]
+\begin{enumerate}[label=(\alph*)]
     \item 对于候选李雅普诺夫函数$V(x) = V_1(x_1) + V_2(x_2, x_3)$，其中$V_1(x_1) = \frac{1}{2}x_1^2$和$V_2(x_2, x_3) = \frac{1}{2}(x_2^2 + x_3^2)$，计算时间导数$\dot{V}_1(x, u_1)$和$\dot{V}_2(x, u)$。
     \item 证明选择
     \begin{align}
@@ -1405,7 +1405,7 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
 
 \begin{exercise}[李雅普诺夫分析中的SOS多项式]
 
-\begin{enumerate}[label=\alph*.]
+\begin{enumerate}[label=(\alph*)]
     \item 对于以下每个多项式，使用\cite{papachristodoulou2005introduction}，找出它们是否(1)允许平方和形式，以及(2)是半正定函数：
     \begin{enumerate}[label=\roman*.]
         \item $f_1(x) = x^2y^4 + x^4y^2 + 1 - 3x^2y^2$
@@ -1421,7 +1421,7 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
 
 在本练习中，你将使用SOS优化来近似时间反演Van der Pol振荡器（经典Van der Pol振荡器的时间反演变体）的ROA。在\cite{parrilo2000structured}中，你被要求测试以下SOS公式。
 
-\begin{enumerate}[label=\alph*.]
+\begin{enumerate}[label=(\alph*)]
     \item 上面例子中的那个，增加了一个线搜索，最大化ROA的面积。
     \item 一个单射SOS程序，可以直接最大化ROA的面积，没有任何线搜索。
     \item 前一个的改进版本，其中在优化问题中施加较少的SOS约束。
@@ -1434,7 +1434,7 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
 
 假设(1)我们可以完美测量$\theta$和$\dot{\theta}$(2)摆在任何时刻都不会开始也不会停留在朝下位置。
 
-\begin{enumerate}[label=\alph*.]
+\begin{enumerate}[label=(\alph*)]
     \item 假设我们对质量$m$、长度$l$和引力常数$g$有完美测量。使用LaSalle定理和标量函数$V(x)$证明不动点是吸引的。
     \item 摆起控制器对质量测量是鲁棒的。假设质量测量不正确$m_i \neq m$。证明控制器仍能完成摆起任务，即不动点仍然是吸引的。
     \item 考虑质量和长度测量都不正确的情况，$l_i \neq l$且$m_i \neq m$。不动点仍然是吸引的吗？如果不是，确定$m_i, l_i, \theta, \dot{\theta}, \tilde{E}$可以满足的条件使得$\dot{V} > 0$。
@@ -1445,103 +1445,3 @@ Dai等人\cite{dai2021lyapunov}提出了Lyapunov-stable神经-网络控制，其
 \end{exercise}
 
 % 参考文献
-\begin{thebibliography}{99}
-
-\bibitem{slotine1991applied}
-Jean-Jacques E. Slotine and Weiping Li, "Applied Nonlinear Control", Prentice Hall, October, 1990.
-
-\bibitem{khalil2001nonlinear}
-Hassan K. Khalil, "Nonlinear Systems", Prentice Hall, December, 2001.
-
-\bibitem{boyd1994linear}
-S. Boyd and L. El Ghaoui and E. Feron and V. Balakrishnan, "Linear Matrix Inequalities in System and Control Theory", SIAM, 1994.
-
-\bibitem{parrilo2000structured}
-Pablo A. Parrilo, "Structured Semidefinite Programs and Semialgebraic Geometry Methods in Robustness and Optimization", PhD thesis, California Institute of Technology, May 18, 2000.
-
-\bibitem{ahmadi2011globally}
-Amir Ali Ahmadi and Miroslav Krstic and Pablo A. Parrilo, "A Globally Asymptotically Stable Polynomial Vector Field with no Polynomial Lyapunov Function", Proceedings of the Conference on Decision and Control, 2011.
-
-\bibitem{blekherman2013semidefinite}
-Grigoriy Blekherman and Pablo A Parrilo and Rekha R Thomas, "Semidefinite optimization and convex algebraic geometry", SIAM, vol. 13, 2013.
-
-\bibitem{shen2020sampling}
-Shen Shen and Russ Tedrake, "Sampling Quotient-Ring Sum-of-Squares Programs for Scalable Verification of Nonlinear Systems", Proceedings of the 2020 59th IEEE Conference on Decision and Control (CDC), 2020.
-
-\bibitem{tedrake2010lqr}
-Russ Tedrake and Ian R. Manchester and Mark M. Tobenkin and John W. Roberts, "LQR-Trees: Feedback Motion Planning via Sums of Squares Verification", International Journal of Robotics Research, vol. 29, pp. 1038--1052, July, 2010.
-
-\bibitem{majumdar2016funnel}
-Anirudha Majumdar, "Funnel Libraries for Real-Time Robust Feedback Motion Planning", PhD thesis, Massachusetts Institute of Technology, Jun, 2016.
-
-\bibitem{boyd2004convex}
-Stephen Boyd and Lieven Vandenberghe, "Convex Optimization", Cambridge University Press, 2004.
-
-\bibitem{posa2017optimization}
-Michael Posa, "Optimization for Control and Planning of Multi-contact Dynamic Motion", PhD thesis, Massachusetts Institute of Technology, Jun, 2017.
-
-\bibitem{fazel2003log}
-Maryam Fazel and Haitham Hindi and Stephen P Boyd, "Log-det heuristic for matrix rank minimization with applications to Hankel and Euclidean distance matrices", American Control Conference, 2003.
-
-\bibitem{henrion2014convex}
-Didier Henrion and Milan Korda, "Convex computation of the region of attraction of polynomial control systems", IEEE Transactions on Automatic Control, vol. 59, no. 2, pp. 297-312, 2014.
-
-\bibitem{lasserre2010moments}
-Jean Bernard Lasserre, "Moments, Positive Polynomials and Their Applications", World Scientific, vol. 1, 2010.
-
-\bibitem{posa2017balancing}
-Michael Posa and Twan Koolen and Russ Tedrake, "Balancing and Step Recovery Capturability via Sums-of-Squares Optimization", Robotics: Science and Systems, 2017.
-
-\bibitem{folland2001integrate}
-Gerald B Folland, "How to integrate a polynomial over a sphere", The American Mathematical Monthly, vol. 108, no. 5, pp. 446--448, 2001.
-
-\bibitem{henrion2009approximate}
-D. Henrion and J.B. Lasserre and C. Savorgnan, "Approximate volume and integration for basic semialgebraic sets", SIAM Review, vol. 51, no. 4, pp. 722--743, 2009.
-
-\bibitem{majumdar2013robust}
-Anirudha Majumdar, "Robust Online Motion Planning with Reachable Sets", May, 2013.
-
-\bibitem{wampler2011numerical}
-Charles W. Wampler and Andrew J. Sommese, "Numerical algebraic geometry and algebraic kinematics", Acta Numerica, vol. 20, pp. 469-567, 2011.
-
-\bibitem{sommese2005numerical}
-A.J. Sommese and C.W. Wampler, "The Numerical solution of systems of polynomials arising in engineering and science", World Scientific Pub Co Inc, 2005.
-
-\bibitem{mehrmann1991autonomous}
-Volker Mehrmann, "The autonomous linear quadratic control problem: theory and numerical solution", Springer, no. 163, 1991.
-
-\bibitem{stykel2002analysis}
-Tatjana Stykel, "Analysis and numerical solution of generalized Lyapunov equations", Institut für Mathematik, Technische Universität, Berlin, 2002.
-
-\bibitem{tobenkin2011invariant}
-Mark M. Tobenkin and Ian R. Manchester and Russ Tedrake, "Invariant Funnels around Trajectories using Sum-of-Squares Programming", Proceedings of the 18th IFAC World Congress, 2011.
-
-\bibitem{lind1994evaluating}
-R. Lind and G.J. Balas and A. Packard, "Evaluating D-K iteration for control design", American Control Conference, 1994.
-
-\bibitem{majumdar2013control}
-Anirudha Majumdar and Amir Ali Ahmadi and Russ Tedrake, "Control Design along Trajectories with Sums of Squares Programming", Proceedings of the 2013 IEEE International Conference on Robotics and Automation (ICRA), pp. 4054-4061, 2013.
-
-\bibitem{papachristodoulou2005introduction}
-Stephen Prajna and Antonis Papachristodoulou and Fen Wu, "Nonlinear Control Synthesis by Sum of Squares Optimization: A Lyapunov-based Approach", Proceedings of the ASCC 2004, 2004.
-
-\bibitem{korda2014controller}
-Milan Korda and Didier Henrion and Colin N Jones, "Controller design and region of attraction estimation for nonlinear dynamical systems", The 19th World Congress of the International Federation of Automatic Control (IFAC), 2014.
-
-\bibitem{majumdar2013convex}
-Anirudha Majumdar and Ram Vasudevan and Mark M. Tobenkin and Russ Tedrake, "Convex Optimization of Nonlinear Feedback Controllers via Occupation Measures", Proceedings of Robotics: Science and Systems (RSS), 2013.
-
-\bibitem{yang2023suboptimal}
-Lujie Yang and Hongkai Dai and Alexandre Amice and Russ Tedrake, "Suboptimal Controller Synthesis for Cart-Poles and Quadrotors via Sums-of-Squares", In preparation, 2023.
-
-\bibitem{dai2021lyapunov}
-Hongkai Dai and Benoit Landry and Lujie Yang and Marco Pavone and Russ Tedrake, "Lyapunov-stable neural-network control", Robotics: Science and Systems, 2021.
-
-\bibitem{steinhardt2012finite}
-Jacob Steinhardt and Russ Tedrake, "Finite-time Regional Verification of Stochastic Nonlinear Systems", International Journal of Robotics Research, vol. 31, no. 7, pp. 901-923, June, 2012.
-
-\bibitem{aicardi1995closed}
-Michele Aicardi and Giuseppe Casalino and Antonio Bicchi and Aldo Balestrino, "Closed loop steering of unicycle like vehicles via Lyapunov techniques", IEEE Robotics \& Automation Magazine, vol. 2, no. 1, pp. 27--35, 1995.
-
-\end{thebibliography}
-

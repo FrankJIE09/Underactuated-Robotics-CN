@@ -18,7 +18,7 @@
 \end{equation}
 其中我在这里再次使用 $\alpha$ 表示参数向量。在这种情况下，一个自然的表述是最小化最小二乘估计目标：
 \begin{equation}
-\min_{\alpha, \x[0]} \sum_{n=0}^{N-1} \norm{\y[n] - \y_n}_2^2, \quad \text{满足 (1)}。
+\min_{\alpha, \x[0]} \sum_{n=0}^{N-1} \nrm{\y[n] - \y_n}_2^2, \quad \text{满足 (1)}。
 \end{equation}
 
 我一开始写的是纯确定性模型，但一般来说，我们期望状态演化和测量都具有随机性。有时，正如我所写的，我们拟合一个确定性模型到数据，并依赖我们的最小二乘目标来捕捉误差；更一般地，我们将研究拟合随机模型到数据。
@@ -28,12 +28,12 @@
 \begin{itemize}
 \item \textbf{方程误差} 仅最小化一步预测误差：
 \begin{equation}
-\min_\alpha \sum_{n=0}^{N-2} \norm{f_\alpha(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2.
+\min_\alpha \sum_{n=0}^{N-2} \nrm{f_\alpha(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2.
 \end{equation}
 
 \item \textbf{仿真误差} 捕捉长期预测误差：
 \begin{equation}
-\min_\alpha \sum_{n=1}^{N-1} \norm{\x[n] - \hat{\x}_n}_2^2, \quad \text{满足 } \x[n+1] = f_\alpha(\x[n], \u_n), \x[0] = \hat{\x}_0.
+\min_\alpha \sum_{n=1}^{N-1} \nrm{\x[n] - \hat{\x}_n}_2^2, \quad \text{满足 } \x[n+1] = f_\alpha(\x[n], \u_n), \x[0] = \hat{\x}_0.
 \end{equation}
 \end{itemize}
 
@@ -47,7 +47,7 @@
 
 在遗憾表述中，我们承认我们正在搜索的参数化模型类可能无法完美表示输入-输出数据。与其直接根据预测误差给我们打分，我们可以根据我们模型类中的最佳参数所做的预测相对于我们打分的预测来打分。对于方程误差表述，第 $N$ 步的遗憾 $R$ 将采取形式
 \begin{equation}
-R[N] = \sum_{n=0}^{N-2} \norm{f_\alpha(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2 - \min_{\alpha^*} \sum_{n=0}^{N-2} \norm{f_{\alpha^*}(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2.
+R[N] = \sum_{n=0}^{N-2} \nrm{f_\alpha(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2 - \min_{\alpha^*} \sum_{n=0}^{N-2} \nrm{f_{\alpha^*}(\hat{\x}_n, \u_n) - \hat{\x}_{n+1}}_2^2.
 \end{equation}
 
 目标是生成一个在线学习算法，在每一步选择 $\alpha$ 以将遗憾降至零。这被证明是一个重要的区别，正如我们将在下面看到的。
@@ -343,7 +343,7 @@ Drake提供了一个方法DecomposeLumpedParameters，它将以该表达式为�
 \end{align}
 其中 $\delta[n]$ 捕捉来自初始条件、噪声和（滑动）窗口之前控制输入的剩余项。$\mat{G}[n] = [\mat{C}\mat{A}^{N-1}\mat{B} \; \mat{C}\mat{A}^{N-2}\mat{B} \; \cdots \; \mat{C}\mat{B} \; \mat{D}]$，且 $\bar{\u}[n]$ 表示从时间 $n-N$ 到 $n$ 连接的 $\u[n]$。重要的是，$\delta[n]$ 与 $\bar{\u}[n]$ 不相关：$\forall k > n$ 我们有 $\mathbb{E}[\u_k \delta_n] = 0$。这有时被称为Neyman正交性，它意味着我们可以使用简单的最小二乘来估计 $\mat{G}$
 \begin{equation}
-\hat{\mat{G}} = \arg\min_{\mat{G}} \sum_{n \geq N} \norm{\y_n - \mat{G}\bar{\u}_n}_2.
+\hat{\mat{G}} = \arg\min_{\mat{G}} \sum_{n \geq N} \nrm{\y_n - \mat{G}\bar{\u}_n}_2.
 \end{equation}
 文献[24]给出了估计误差范数随样本数量和噪声方差变化的界限。
 
@@ -489,17 +489,17 @@ Drake提供了一个方法DecomposeLumpedParameters，它将以该表达式为�
 \begin{enumerate}
 \item[(a)] 通过求解识别模型参数
 \begin{equation}
-\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \norm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_2^2.
+\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \nrm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_2^2.
 \end{equation}
 
 \item[(b)] 通过求解识别模型参数
 \begin{equation}
-\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \norm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_\infty.
+\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \nrm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_\infty.
 \end{equation}
 
 \item[(c)] 通过求解识别模型参数
 \begin{equation}
-\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \norm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_1.
+\min_{\mat{A}, \mat{B}} \sum_{n=0}^{N-1} \nrm{\x[n+1] - \mat{A}\x[n] - \mat{B}\u[n]}_1.
 \end{equation}
 \end{enumerate}
 \end{exercise}

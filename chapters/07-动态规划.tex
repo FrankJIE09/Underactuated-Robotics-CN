@@ -127,16 +127,16 @@ s[n+1] = f(s[n], a[n]).
 例如，在上面的图中，$f(s_1, a_1) = s_2$。
 
 有许多算法可用于寻找从起点到目标的最优路径。在动态规划中，关键见解是我们可以通过递归求解从每个节点到目标的最优代价（运行最优控制器时累积的代价），我们将其记为$J^*(s)$，来找到从每个节点的最短路径。一种这样的算法首先初始化估计$\hat{J}^*(s) = 0$对所有$s_i$，然后进行迭代算法
-\[
+\begin{equation}
 \forall i \quad \hat{J}^*(s_i) \Leftarrow \min_{a \in A} [\ell(s_i, a) + \hat{J}^*(f(s_i, a))]. \tag{1}
-\]
+\end{equation}
 
 这个符号假设更新$f(s, a)$和代价$\ell(s, a)$为每个状态-动作对定义；我们可以为任何缺失的动作添加自转移，这些转移在目标状态有零代价，在其他地方有足够高的代价。在软件中，$\hat{J}^*(s)$可以表示为维数等于离散状态数的向量，方程(1)给出了整个向量的更新。这种被称为值迭代的算法保证收敛到最优代价加上一个常数因子，$\hat{J}^* \rightarrow J^* + c$\cite{bertsekas1996}，在实践中收敛很快。通常更新是批量完成的——例如，对所有$i$同时更新估计——但异步版本（状态一次更新一个）只要每个状态最终被无限次更新，也是已知收敛的。
 
 值迭代是一个惊人简单的算法，但它完成了相当惊人的事情：它通过迭代评估一步代价，高效地计算从每个状态运行最优策略的长期代价。如果我们知道最优代价，那么提取最优策略就容易了，$a = \pi^*(s)$：
-\[
+\begin{equation}
 \pi^*(s_i) = \arg\min_a [\ell(s_i, a) + J^*(f(s_i, a))]. \tag{2}
-\]
+\end{equation}
 
 这是一个简单的算法，但使用示例可以帮助我们的直觉。
 
@@ -177,12 +177,10 @@ s[n+1] = f(s[n], a[n]).
 \subsection{Hamilton-Jacobi-Bellman方程}
 
 重要的是要理解，值迭代方程，方程(1)和(2)，不仅仅是算法。它们也是最优性的充分条件：如果我们能产生满足这些方程的$J^*$和$\pi^*$，那么$\pi^*$必须是最优控制器。对于连续系统有一组类似的条件。对于系统$\dot{x} = f(x, u)$和无限时域加性代价$\int_0^{\infty} \ell(x, u)dt$，我们有：
-\[
-\begin{aligned}
+\begin{align}
 0 &= \min_u \left[\ell(x, u) + \frac{\partial J^*}{\partial x}f(x, u)\right], \tag{3} \\
 \pi^*(x) &= \arg\min_u \left[\ell(x, u) + \frac{\partial J^*}{\partial x}f(x, u)\right]. \tag{4}
-\end{aligned}
-\]
+\end{align}
 
 方程(3)被称为Hamilton-Jacobi-Bellman（HJB）方程。\cite{bertsekas2005}给出了这些方程的通俗推导，作为动力学离散时间近似的极限，也给出了著名的"充分性定理"。\cite{bertsekas2005}中的处理是针对有限时域情况的；我已将其修改为这里的无限时域情况的一种特定形式。
 
@@ -201,17 +199,15 @@ s[n+1] = f(s[n], a[n]).
 \begin{enumerate}
     \item[(a)] $g(x, u)$是严格正定的，这意味着对于每个序列向量$x_k \in \Omega$，$u_k \in U$（$k = 1, 2, \ldots$），使得$\lim_{k \to \infty} g(x_k, u_k) = 0$，都有$\lim_{k \to \infty} x_k = x^*$；
     \item[(b)] 函数$g_V: \Omega \times U \rightarrow \mathbb{R}$，定义为
-    \[
+    \begin{equation}
     g_V(x, u) = g(x, u) + \frac{dV(x)}{dx}f(x, u), \tag{5}
-    \]
+    \end{equation}
     是非负的，并在$u = \mu(x)$时达到零值；
     \item[(c)] 对于每个$x_0 \in \Omega$，方程组
-    \[
-    \begin{aligned}
+    \begin{align}
     \dot{x}(t) &= f(x(t), u(t)), \quad x(0) = x_0 \quad \text{（即 } x(t) = x_0 + \int_0^t f(x(\tau), u(\tau))d\tau \text{）}, \tag{6} \\
     u(t) &= \mu(x(t)), \tag{7}
-    \end{aligned}
-    \]
+    \end{align}
     至少有一个分段连续解$x: [0, \infty) \rightarrow \Omega$，$u: [0, \infty) \rightarrow U$。
 \end{enumerate}
 
@@ -224,9 +220,9 @@ J(x, u) = \int_0^{\infty} g(x(t), u(t))dt,
 \textbf{证明。}首先，观察到对于满足(6)的所有分段连续$(x, u)$，
 \begin{enumerate}
     \item[I.] 由于(5)，
-    \[
+    \begin{equation}
     \int_0^T g(x(t), u(t))dt = V(x_0) - V(x(T)) + \int_0^T g_V(x(t), u(t))dt; \tag{8}
-    \]
+    \end{equation}
     \item[II.] 每当$J(x, u) < \infty$时，存在一列正数$T_k$，$k = 1, 2, \ldots$，$T_k \rightarrow +\infty$，使得$g(x(T_k), u(T_k)) \rightarrow 0$，根据假设(a)，这意味着当$k \rightarrow \infty$时$x(T_k) \rightarrow x^*$。
 \end{enumerate}
 
@@ -365,12 +361,10 @@ J^*(x_0) &= \min_{u[\cdot]} \sum_{n=0}^{\infty} \ell(x[n], u[n]), \\
 \end{aligned}
 \]
 变成
-\[
-\begin{aligned}
+\begin{align}
 J_k^d &= \min_u [\ell(x_k, u) + \hat{J}^{\alpha*}(f(x_k, u))], \tag{9} \\
 \alpha &\Leftarrow \arg\min_\alpha \sum_k (\hat{J}^{\alpha*}(x_k) - J_k^d)^2. \tag{10}
-\end{aligned}
-\]
+\end{align}
 
 由于期望值$J_k^d$依赖于当前对代价的猜测，我们将迭代应用这个值迭代算法，直到（希望）我们达到一些数值收敛。
 
@@ -402,9 +396,9 @@ J_k^d &= \min_u [\ell(x_k, u) + \hat{J}^{\alpha*}(f(x_k, u))], \tag{9} \\
 \textbf{网格上的值迭代}
 
 想象我们使用网格来逼近状态空间上的代价函数，有$K$个网格点$x_k$。我们想执行值迭代更新：
-\[
+\begin{equation}
 \forall k, \quad \hat{J}^*(x_k) \Leftarrow \min_u [\ell(x_k, u) + \hat{J}^*(f(x_k, u))], \tag{11}
-\]
+\end{equation}
 但必须处理$f(x_k, u)$可能不会导致直接位于网格点上的下一个状态这一事实。网格的大多数插值方案可以写成附近网格点值的某种加权组合，例如
 \[
 \hat{J}^*(x) = \sum_i \beta_i(x)\hat{J}^*(x_i), \quad \sum_i \beta_i = 1,
@@ -510,9 +504,9 @@ J^*(x) = \min_u [\ell(x, u) + \gamma J^*(f(x, u))].
 \Pr(s[n+1] = s' | s[n] = s, a[n] = a).
 \]
 对于离散系统，这只是一个大的查找表。我们为任何系统执行产生的代价现在是一个随机变量，因此我们将控制目标表述为优化期望代价，例如
-\[
+\begin{equation}
 J^*(s[0]) = \min_{a[\cdot]} \mathbb{E}\left[\sum_{n=0}^{\infty} \ell(s[n], a[n])\right]. \tag{12}
-\]
+\end{equation}
 
 注意，还有许多其他潜在的目标，例如最小化最坏情况误差，但期望代价是特殊的，因为它保留了动态规划递归：
 \[
@@ -536,13 +530,13 @@ J^*(s) = \min_a \mathbb{E}[\ell(s, a) + J^*(s')] = \min_a \left[\ell(s, a) + \su
 对于离散MDP，值迭代是一个神奇的算法，因为它简单，但已知收敛到全局最优，$J^*$。然而，其他重要的算法也是已知的；其中之一是使用线性规划的求解方法。这种表述提供了一种替代视角，但可能也更具通用性，甚至对于问题的一些实例更有效。
 
 回想方程(1)中的最优性条件。如果我们将代价函数描述为向量，$J_i = J(s_i)$，那么这些最优性条件可以用向量形式重写为
-\[
+\begin{equation}
 J = \min_a [\ell(a) + T(a)J], \tag{13}
-\]
+\end{equation}
 其中$\ell_i(a) = \ell(s_i, a)$是代价向量，$T_{i,j}(a) = \Pr(s_j | s_i, a)$是转移概率矩阵。让我们将$J$作为决策变量向量，并将方程(13)替换为约束：
-\[
+\begin{equation}
 \forall a, \quad J \leq \ell(a) + T(a)J. \tag{14}
-\]
+\end{equation}
 
 显然，对于有限的$a$，这是有限列表的线性约束，对于满足这些约束的任何向量$J$，我们有$J \leq J^*$（逐元素）。现在写出线性规划：
 \[
@@ -554,12 +548,10 @@ J = \min_a [\ell(a) + T(a)J], \tag{13}
 其中$c$是任何正向量。这个问题的解是$J = J^*$。
 
 也许更有趣的是，这种方法可以推广到线性函数逼近器。采用上面符号的向量形式，现在我们有一个特征矩阵$\Psi_{i,j} = \psi_j^T(x_i)$，我们可以写出LP
-\[
-\begin{aligned}
+\begin{align}
 & \text{maximize} \quad \alpha \quad c^T \Psi \alpha, \tag{15} \\
 & \text{subject to} \quad \forall a, \quad \Psi \alpha \leq \ell(a) + T(a)\Psi \alpha. \tag{16}
-\end{aligned}
-\]
+\end{align}
 
 这次解不一定是最优的，因为$\Psi \alpha^*$只是近似$J^*$，$c$的元素（称为"状态相关权重"）的相对值可以确定不同特征的近似相对紧度\cite{farias2002}。
 
@@ -571,9 +563,9 @@ J = \min_a [\ell(a) + T(a)J], \tag{13}
 
 \begin{exercise}[折扣与值迭代的收敛]
 让我们考虑离散时间、状态和动作版本的值迭代：
-\[
+\begin{equation}
 \hat{J}^*(s_i) \Leftarrow \min_{a \in A} [\ell(s_i, a) + \hat{J}^*(f(s_i, a))], \tag{17}
-\]
+\end{equation}
 它找到无限时域代价函数$\sum_{n=0}^{\infty} \ell(s[n], a[n])$的最优策略。
 \begin{enumerate}
     \item[(a)] 如果$J^*$是真正的最优代价，证明任何解$\hat{J}^* = J^* + c$，其中$c$是任何常数标量，是这个值迭代更新的不动点。
@@ -583,9 +575,9 @@ J = \min_a [\ell(a) + T(a)J], \tag{13}
 令人惊讶的是，添加折扣因子可以帮助解决这个问题。考虑无限时域折扣代价：$\sum_{n=0}^{\infty} \gamma^n \ell(s[n], a[n])$，其中$0 < \gamma \leq 1$是折扣因子。
 
 相应的值迭代更新是
-\[
+\begin{equation}
 \hat{J}^*(s_i) \Leftarrow \min_{a \in A} [\ell(s_i, a) + \gamma \hat{J}^*(f(s_i, a))]. \tag{18}
-\]
+\end{equation}
 
 为简单起见，假设存在一个状态$s_i$，它在最优策略下是零代价不动点；例如$\ell(s_i, \pi^*(s_i)) = 0$和$f(s_i, \pi^*(s_i)) = s_i$。
 \begin{enumerate}
@@ -708,27 +700,4 @@ l(s_i, a) = \begin{cases}
     \item[(e)] （可选，未评分）假设我们在异步值迭代下均匀采样状态（以随机顺序一次更新每个$i$）。异步值迭代以比批量值迭代更少的总Bellman更新收敛的概率是多少？
 \end{enumerate}
 \end{exercise}
-
-\begin{thebibliography}{99}
-\bibitem{bertsekas2000} Dimitri P. Bertsekas, "Dynamic Programming and Optimal Control", Athena Scientific, 2000.
-\bibitem{sutton2018} Richard S. Sutton and Andrew G. Barto, "Reinforcement Learning: An Introduction", MIT Press, 2018.
-\bibitem{bertsekas1996} Dimitri P. Bertsekas and John N. Tsitsiklis, "Neuro-Dynamic Programming", Athena Scientific, October, 1996.
-\bibitem{sutton1998} Richard S. Sutton and Andrew G. Barto, "Reinforcement Learning: An Introduction", MIT Press, 1998.
-\bibitem{bertsekas2005} Dimitri P. Bertsekas, "Dynamic Programming \& Optimal Control", Athena Scientific, vol. I and II, May 1, 2005.
-\bibitem{doyle1996} John Doyle and James A Primbs and Benjamin Shapiro and Vesna Nevistic, "Nonlinear games: examples and counterexamples", Proceedings of 35th IEEE Conference on Decision and Control, vol. 4, pp. 3915--3920, 1996.
-\bibitem{jacobson1970} David H. Jacobson and David Q. Mayne, "Differential Dynamic Programming", American Elsevier Publishing Company, Inc., 1970.
-\bibitem{tsitsiklis1997} John Tsitsiklis and Ben Van Roy, "An Analysis of Temporal-Difference Learning with Function Approximation", IEEE Transactions on Automatic Control, vol. 42, no. 5, pp. 674-690, May, 1997.
-\bibitem{munos2008} R\'{e}mi Munos and Csaba Szepesv\'{a}ri, "Finite-Time Bounds for Fitted Value Iteration", J. Mach. Learn. Res., vol. 9, pp. 815--857, June, 2008.
-\bibitem{konda2003} V. R. Konda and J. N. Tsitsiklis, "Actor-Critic Algorithms", SIAM Journal on Control and Optimization, vol. 42, no. 4, pp. 1143-1166, 2003.
-\bibitem{munos1998} Remi Munos and Andrew Moore, "Barycentric Interpolators for Continuous Space and Time Reinforcement Learning", Advances in Neural Information Processing Systems, vol. 11, pp. 1024--1030, 1998.
-\bibitem{kingma2014} Diederik P Kingma and Jimmy Ba, "Adam: A method for stochastic optimization", arXiv preprint arXiv:1412.6980, 2014.
-\bibitem{silver2016} David Silver and Aja Huang and Chris J Maddison and Arthur Guez and Laurent Sifre and George Van Den Driessche and Julian Schrittwieser and Ioannis Antonoglou and Veda Panneershelvam and Marc Lanctot and others, "Mastering the game of Go with deep neural networks and tree search", nature, vol. 529, no. 7587, pp. 484--489, 2016.
-\bibitem{lutter2021} Michael Lutter and Shie Mannor and Jan Peters and Dieter Fox and Animesh Garg, "Value Iteration in Continuous Actions, States and Time", International Conference on Machine Learning, pp. 7224--7234, 2021.
-\bibitem{bansal2021} Somil Bansal and Claire J Tomlin, "Deepreach: A deep learning approach to high-dimensional reachability", 2021 IEEE International Conference on Robotics and Automation (ICRA), pp. 1817--1824, 2021.
-\bibitem{osher2003} Stanley Osher and Ronald Fedkiw, "Level Set Methods and Dynamic Implicit Surfaces", Springer, 2003.
-\bibitem{mitchell2005} Ian M. Mitchell and Jeremy A. Templeton, "A Toolbox of {H}amilton-{J}acobi Solvers for Analysis of Nondeterministic Continuous and Hybrid Systems", Proceedings of Hybrid Systems Computation and Control, March, 2005.
-\bibitem{yang2020} Yuzhe Yang and Guo Zhang and Zhi Xu and Dina Katabi, "Harnessing Structures for Value-Based Planning and Reinforcement Learning", International Conference on Learning Representations, 2020.
-\bibitem{doya2000} Doya and K., "Reinforcement Learning in Continuous Time and Space", Neural Computation, vol. 12, no. 1, pp. 219-245, January, 2000.
-\bibitem{farias2002} Daniela Pucci de Farias, "The Linear Programming Approach to Approximate Dynamic Programming: Theory and Application", PhD thesis, Stanford University, June, 2002.
-\end{thebibliography}
 
